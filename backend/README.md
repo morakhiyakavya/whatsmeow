@@ -526,6 +526,39 @@ failure retains the old calculation time with an explicit stale message. Reports
 are held in memory, not persisted as another financial ledger. Activity, historical
 closes, manual reconciliation and final listing results remain pending.
 
+## Private Android pilot updates
+
+Configure `ANDROID_UPDATE_BUSINESS_ID` with the pilot business UUID and
+`ANDROID_UPDATE_DIR` with the absolute path to a directory readable by the API
+service. Keep it outside any public static file root. With both settings unset
+or with no `latest.json`, staff receive no update. The authenticated
+`GET /api/businesses/{businessID}/android-update` route checks active membership;
+only the configured business receives release information or APK bytes.
+
+Build and sign the Android `pilot` variant, increasing its `versionCode` for
+every release. From the repository root, prepare it with
+[`scripts/Publish-AndroidUpdate.ps1`](../scripts/Publish-AndroidUpdate.ps1):
+
+```powershell
+./scripts/Publish-AndroidUpdate.ps1 -Apk $signedApk -ReleaseDirectory $stagingDirectory -SigningCertificateSha256 $releaseCertificate -AndroidBuildTools $buildTools
+```
+
+The staging directory must exist. The certificate fingerprint is the SHA-256 of
+the release signer reported by `apksigner verify --print-certs`. The publisher
+checks the signer and package ID before creating the hash-named APK and
+`latest.json`. Verify that the new code exceeds the currently hosted code.
+
+On the active Azure host, use an operator-owned directory such as
+`/opt/venweb/android-updates` with read access for the `venweb` service user.
+Copy the generated APK into that directory first, then copy the new JSON to a
+temporary name in the same directory and rename it to `latest.json`. The rename
+releases the build without a service restart. Keep the signing key out of the
+host and repository. Remove `latest.json` to pause availability. Devices that
+already installed a release need a corrected APK with a higher version code.
+If switching the app to Render, stage the same release in a directory available
+to that deployment and set the two environment values there. Render Free's
+filesystem is ephemeral, so its release files need to be included in redeploys.
+
 ## Dashboard assumption inputs
 
 Apply migration 015 once as the migration owner, then reapply `api_grants.sql`.

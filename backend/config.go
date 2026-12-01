@@ -20,6 +20,7 @@ type configuration struct {
 	SentryDSN, SentryEnvironment, SentryRelease                                                string
 	FCMProjectID, FCMCredentialsFile                                                           string
 	IPOJobToken, IPODatabaseURL                                                                string
+	AndroidUpdateDir, AndroidUpdateBusinessID                                                  string
 	AzureVM                                                                                    *azureVMConfig
 }
 
@@ -71,6 +72,10 @@ func loadConfig(path string) (configuration, error) {
 		return c, errors.New("APP_ENV must be development or production")
 	}
 	c.DevelopmentSignup = environment == "development"
+	c.AndroidUpdateDir, c.AndroidUpdateBusinessID = get("ANDROID_UPDATE_DIR"), get("ANDROID_UPDATE_BUSINESS_ID")
+	if (c.AndroidUpdateDir != "" || c.AndroidUpdateBusinessID != "") && (c.AndroidUpdateDir == "" || !validUUID(c.AndroidUpdateBusinessID)) {
+		return c, errors.New("Android updates require ANDROID_UPDATE_DIR and ANDROID_UPDATE_BUSINESS_ID")
+	}
 	c.FCMProjectID, c.FCMCredentialsFile = get("FCM_PROJECT_ID"), get("GOOGLE_APPLICATION_CREDENTIALS")
 	c.IPOJobToken = get("IPO_JOB_TOKEN")
 	c.IPODatabaseURL = get("IPO_DATABASE_URL")

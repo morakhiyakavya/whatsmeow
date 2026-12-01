@@ -28,16 +28,17 @@ import (
 )
 
 type api struct {
-	db                *sql.DB
-	limiter           loginLimiter
-	dummyHash         []byte
-	whatsapp          *whatsAppService
-	ipoDatabase       *sql.DB
-	passwordLogin     bool
-	developmentSignup bool
-	release           string
-	ipoJobToken       string
-	azureVM           *azureVMRecovery
+	db                                        *sql.DB
+	limiter                                   loginLimiter
+	dummyHash                                 []byte
+	whatsapp                                  *whatsAppService
+	ipoDatabase                               *sql.DB
+	passwordLogin                             bool
+	developmentSignup                         bool
+	release                                   string
+	ipoJobToken                               string
+	azureVM                                   *azureVMRecovery
+	androidUpdateDir, androidUpdateBusinessID string
 }
 
 func main() {
@@ -120,6 +121,7 @@ func run(envPath string, bootstrap bool) error {
 	app.developmentSignup = config.DevelopmentSignup
 	app.release = config.SentryRelease
 	app.ipoJobToken = config.IPOJobToken
+	app.androidUpdateDir, app.androidUpdateBusinessID = config.AndroidUpdateDir, config.AndroidUpdateBusinessID
 	if config.IPOJobToken != "" {
 		app.ipoDatabase, err = openIPOImportDatabase(ctx, config.IPODatabaseURL)
 		if err != nil {
@@ -207,6 +209,7 @@ func (a *api) routes() http.Handler {
 	mux.HandleFunc("GET /api/businesses/{businessID}/contacts", a.protect(false, a.lookupContact))
 	mux.HandleFunc("GET /api/businesses/{businessID}/contacts/sync", a.protect(false, a.syncContactDirectory))
 	mux.HandleFunc("GET /api/businesses/{businessID}/data/sync", a.protect(false, a.syncBusinessData))
+	mux.HandleFunc("GET /api/businesses/{businessID}/android-update", a.protect(false, a.androidUpdate))
 	mux.HandleFunc("DELETE /api/businesses/{businessID}/contacts", a.protect(false, a.removeContactName))
 	mux.HandleFunc("GET /api/businesses/{businessID}/ipos", a.protect(false, a.listIPOs))
 	mux.HandleFunc("GET /api/businesses/{businessID}/ipos/import-status", a.protect(false, a.ipoImportStatus))

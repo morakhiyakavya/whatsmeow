@@ -1,0 +1,19 @@
+name = "venweb-api-router"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+
+[vars]
+DAY = "https://whatsapp-pos-dev.onrender.com"
+NIGHT = "https://whatsmeow-fus0.onrender.com"
+AZURE = "https://172-198-153-142.sslip.io"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[durable_objects.bindings]]
+name = "HANDOFF"
+class_name = "Handoff"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Handoff"]

@@ -73,8 +73,8 @@ func loadConfig(path string) (configuration, error) {
 	}
 	c.DevelopmentSignup = environment == "development"
 	c.AndroidUpdateDir, c.AndroidUpdateBusinessID = get("ANDROID_UPDATE_DIR"), get("ANDROID_UPDATE_BUSINESS_ID")
-	if (c.AndroidUpdateDir != "" || c.AndroidUpdateBusinessID != "") && (c.AndroidUpdateDir == "" || !validUUID(c.AndroidUpdateBusinessID)) {
-		return c, errors.New("Android updates require ANDROID_UPDATE_DIR and ANDROID_UPDATE_BUSINESS_ID")
+	if c.AndroidUpdateBusinessID != "" && (c.AndroidUpdateDir == "" || !validUUID(c.AndroidUpdateBusinessID)) {
+		return c, errors.New("ANDROID_UPDATE_BUSINESS_ID must be a UUID and requires ANDROID_UPDATE_DIR")
 	}
 	c.FCMProjectID, c.FCMCredentialsFile = get("FCM_PROJECT_ID"), get("GOOGLE_APPLICATION_CREDENTIALS")
 	c.IPOJobToken = get("IPO_JOB_TOKEN")

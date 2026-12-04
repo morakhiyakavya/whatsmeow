@@ -18,7 +18,7 @@ type androidRelease struct {
 }
 
 func (a *api) androidUpdate(w http.ResponseWriter, r *http.Request, user actor) {
-	if a.androidUpdateDir == "" || user.BusinessID != a.androidUpdateBusinessID {
+	if a.androidUpdateDir == "" || (a.androidUpdateBusinessID != "" && user.BusinessID != a.androidUpdateBusinessID) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

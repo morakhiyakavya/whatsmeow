@@ -137,6 +137,33 @@ func TestDevelopmentSignupConfiguration(t *testing.T) {
 	})
 }
 
+func TestAndroidUpdateConfiguration(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://runtime")
+	const businessID = "10000000-0000-4000-8000-000000000001"
+	for _, test := range []struct {
+		name, directory, business string
+		valid                     bool
+	}{
+		{"disabled", "", "", true},
+		{"all enrolled businesses", "/opt/venweb/android-updates", "", true},
+		{"single pilot business", "/opt/venweb/android-updates", businessID, true},
+		{"business without directory", "", businessID, false},
+		{"invalid business", "/opt/venweb/android-updates", "*", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("ANDROID_UPDATE_DIR", test.directory)
+			t.Setenv("ANDROID_UPDATE_BUSINESS_ID", test.business)
+			c, err := loadConfig(filepath.Join(t.TempDir(), "missing.env"))
+			if (err == nil) != test.valid {
+				t.Fatalf("valid=%v error=%v", test.valid, err)
+			}
+			if err == nil && (c.AndroidUpdateDir != test.directory || c.AndroidUpdateBusinessID != test.business) {
+				t.Fatal("update configuration changed unexpectedly")
+			}
+		})
+	}
+}
+
 func TestSentryConfiguration(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://api:private-test-secret@localhost/postgres")
 	t.Setenv("APP_ENV", "development")

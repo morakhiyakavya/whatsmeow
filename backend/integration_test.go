@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -149,6 +151,16 @@ func TestManualLedgerIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.passwordLogin = true
+	app.androidUpdateDir = t.TempDir()
+	updateAPK := []byte("fixture APK")
+	updateSHA := fmt.Sprintf("%x", sha256.Sum256(updateAPK))
+	updateManifest := fmt.Sprintf(`{"version_code":10,"sha256":%q,"size":%d}`, updateSHA, len(updateAPK))
+	if err := os.WriteFile(filepath.Join(app.androidUpdateDir, "10-"+updateSHA+".apk"), updateAPK, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(app.androidUpdateDir, "latest.json"), []byte(updateManifest), 0600); err != nil {
+		t.Fatal(err)
+	}
 	server := httptest.NewServer(app.routes())
 	defer server.Close()
 	client := testClient{t: t, URL: server.URL, HTTP: server.Client()}
@@ -193,6 +205,26 @@ func TestManualLedgerIntegration(t *testing.T) {
 	}
 	status, object, _ = client.request("GET", "/api/businesses/"+otherBusiness+"/customers", nil, "")
 	expectStatus(t, 403, status, object)
+	t.Run("Private Android update across businesses", func(t *testing.T) {
+		otherBase := "/api/businesses/" + otherBusiness
+		secondClient := client
+		secondClient.Token = ""
+		code, login, _ := secondClient.request("POST", "/api/login", map[string]string{"phone_number": second.AdminPhone, "password": second.AdminPassword}, "")
+		expectStatus(t, 200, code, login)
+		secondClient.Token = field(t, login, "access_token")
+		code, releaseA, headers := client.request("GET", base+"/android-update", nil, "")
+		expectStatus(t, 200, code, releaseA)
+		if headers.Get("Cache-Control") != "no-store" || field(t, releaseA, "sha256") != updateSHA {
+			t.Fatal("private release response mismatch")
+		}
+		code, releaseB, _ := secondClient.request("GET", otherBase+"/android-update", nil, "")
+		expectStatus(t, 200, code, releaseB)
+		if field(t, releaseB, "sha256") != updateSHA {
+			t.Fatal("the second business received a different release")
+		}
+		code, denied, _ := client.request("GET", otherBase+"/android-update?sha256="+updateSHA, nil, "")
+		expectStatus(t, 403, code, denied)
+	})
 	status, object, _ = client.request("POST", base+"/staff", map[string]string{"name": "Cashier", "phone_number": "+919000001003", "password": "cashier-password-12345"}, "")
 	expectStatus(t, 201, status, object)
 	cashierID := field(t, object, "user_id")

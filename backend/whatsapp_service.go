@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -46,16 +47,17 @@ type connectionState struct {
 type accountConnection struct {
 	mu sync.Mutex
 	connectionState
-	phone        string
-	done         chan struct{}
-	proof        []byte
-	logout       chan chan error
-	numberChecks chan numberCheck
-	profiles     chan profileRequest
-	preparations chan recipientPreparation
-	deliveries   chan struct{}
-	telemetryCtx context.Context
-	telemetryKey string
+	phone         string
+	done          chan struct{}
+	proof         []byte
+	logout        chan chan error
+	numberChecks  chan numberCheck
+	profiles      chan profileRequest
+	preparations  chan recipientPreparation
+	deliveries    chan struct{}
+	recoveryCodes chan recoveryCodeDelivery
+	telemetryCtx  context.Context
+	telemetryKey  string
 }
 
 func (c *accountConnection) state() connectionState {
@@ -179,7 +181,7 @@ func (s *whatsAppService) start(user actor, id, method, phone string, proof ...[
 	if active >= 32 {
 		return nil, errors.New("connection_capacity")
 	}
-	c := &accountConnection{connectionState: connectionState{State: "connecting", Method: method}, phone: phone, done: make(chan struct{}), proof: loginProof, logout: make(chan chan error), numberChecks: make(chan numberCheck), profiles: make(chan profileRequest), preparations: make(chan recipientPreparation), deliveries: make(chan struct{}, 1), telemetryCtx: s.ctx, telemetryKey: performanceKey(key)}
+	c := &accountConnection{connectionState: connectionState{State: "connecting", Method: method}, phone: phone, done: make(chan struct{}), proof: loginProof, logout: make(chan chan error), numberChecks: make(chan numberCheck), profiles: make(chan profileRequest), preparations: make(chan recipientPreparation), deliveries: make(chan struct{}, 1), recoveryCodes: make(chan recoveryCodeDelivery, 8), telemetryCtx: s.ctx, telemetryKey: performanceKey(key)}
 	s.accounts[key] = c
 	s.wg.Add(1)
 	go func() {
@@ -371,6 +373,23 @@ func (s *whatsAppService) run(user actor, id string, c *accountConnection, resto
 	defer deliveries.Stop()
 	for {
 		select {
+		case request := <-c.recoveryCodes:
+			if !saved.Valid || c.state().State != "connected" || request.sender != "+"+device.GetJID().User || !time.Now().Before(request.expiresAt) {
+				log.Print("WhatsApp recovery sender unavailable")
+				continue
+			}
+			deadline := time.Now().Add(8 * time.Second)
+			if request.expiresAt.Before(deadline) {
+				deadline = request.expiresAt
+			}
+			sendCtx, stop := context.WithDeadline(ctx, deadline)
+			var current sql.NullString
+			if err := conn.QueryRowContext(sendCtx, activeWhatsAppAccount, user.BusinessID, id, user.UserID).Scan(&current); err != nil || current != saved {
+				log.Print("WhatsApp recovery sender unavailable")
+			} else if request.send(sendCtx, client) != nil {
+				log.Print("WhatsApp recovery code delivery failed")
+			}
+			stop()
 		case request := <-c.preparations:
 			prepareCtx, stop := context.WithCancel(request.ctx)
 			stopOnShutdown := context.AfterFunc(ctx, stop)

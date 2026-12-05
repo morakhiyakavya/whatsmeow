@@ -175,6 +175,7 @@ The root `.env` contains randomly generated local credentials:
 | `DATABASE_URL` | `ipo_platform_api` runtime role; no schema ownership, transaction deletion or truncation |
 | `MIGRATION_DATABASE_URL` | `ipo_platform_owner`, which owns the application schemas |
 | `WHATSAPP_DATABASE_URL` | Trusted pairing worker/viewer connection for WhatsApp migrations, sessions and verified account bindings |
+| `WHATSAPP_RECOVERY_SENDER_PHONE` | Optional international number of the linked Whatsmeow account that sends Venweb recovery codes |
 | `IPO_DATABASE_URL` | Optional trusted importer connection; defaults to `WHATSAPP_DATABASE_URL`. Set this and `IPO_JOB_TOKEN` without WhatsApp configuration on an IPO-only host |
 | `APP_ENV` | `development` enables signup through the existing WhatsApp login flow; absent/`production` requires provisioned staff |
 | `BOOTSTRAP_ADMIN_PASSWORD` | Initial app password, hashed with bcrypt when bootstrapped |
@@ -354,6 +355,7 @@ IDs from `/api/me`. Supplying another business ID never confers access.
 | GET | `/health` | Database readiness via a read-only `SELECT 1` |
 | POST | `/api/login`, `/api/logout` | Opt-in legacy password login / current-device logout |
 | POST | `/api/auth/whatsapp/start`, `/api/auth/whatsapp/status`, `/api/auth/whatsapp/exchange` | Start, inspect and consume a private first-device proof |
+| POST | `/api/auth/whatsapp/verify-code` | Verify a six-digit code for the original recovery attempt |
 | POST | `/api/auth/device-tokens`, `/api/auth/device-tokens/exchange` | Generate on a signed-in device / redeem once on another device |
 | POST | `/api/auth/refresh` | Rotate access/refresh credentials |
 | GET, DELETE | `/api/sessions`, `/api/sessions/{id}` | List own sessions / revoke one own session |

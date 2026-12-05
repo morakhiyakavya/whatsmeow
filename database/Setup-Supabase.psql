@@ -45,6 +45,7 @@ SET ROLE ipo_platform_owner;
 \ir 025_shareholder_share_forecast.sql
 \ir 026_bid_forecasts.sql
 \ir 027_platform_business_viewers.sql
+\ir 028_whatsapp_recovery_codes.sql
 REVOKE ALL ON SCHEMA ipo_pos, whatsapp FROM PUBLIC;
 RESET ROLE;
 \set api_role ipo_platform_api

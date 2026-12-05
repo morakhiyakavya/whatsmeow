@@ -112,6 +112,7 @@ func (a *api) startWhatsAppLogin(w http.ResponseWriter, r *http.Request) {
 		dbFailure(w, err)
 		return
 	}
+	requestCode := r.URL.Query().Get("recovery") == "code" && a.whatsAppRecoverySender != "" && input.Phone != a.whatsAppRecoverySender
 	// This is a trusted worker operation: public callers cannot bind accounts via the runtime role.
 	tx, err := a.whatsapp.db.BeginTx(r.Context(), nil)
 	if err != nil {
@@ -128,7 +129,9 @@ func (a *api) startWhatsAppLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var count int
-	if err = tx.QueryRowContext(r.Context(), `SELECT count(*) FROM ipo_pos.login_attempts WHERE phone_number=$1 AND created_at>now()-interval '1 minute'`, input.Phone).Scan(&count); err != nil {
+	var recentlySent bool
+	if err = tx.QueryRowContext(r.Context(), `SELECT count(*),COALESCE(bool_or(otp_failures IS NOT NULL AND created_at>now()-interval '30 seconds'),false)
+		FROM ipo_pos.login_attempts WHERE phone_number=$1 AND created_at>now()-interval '1 minute'`, input.Phone).Scan(&count, &recentlySent); err != nil {
 		dbFailure(w, err)
 		return
 	}
@@ -137,9 +140,14 @@ func (a *api) startWhatsAppLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "rate_limited", "Retry in one minute")
 		return
 	}
+	if requestCode && recentlySent {
+		w.Header().Set("Retry-After", "30")
+		fail(w, 429, "rate_limited", "Wait before requesting another code")
+		return
+	}
 	var user actor
 	var account string
-	var jid sql.NullString
+	var jid, linkedPhone sql.NullString
 	err = tx.QueryRowContext(r.Context(), `SELECT u.id,m.business_id,m.role FROM ipo_pos.users u
         JOIN ipo_pos.business_memberships m ON m.user_id=u.id JOIN ipo_pos.businesses b ON b.id=m.business_id
         WHERE u.phone_number=$1 AND u.disabled_at IS NULL AND m.disabled_at IS NULL AND b.archived_at IS NULL
@@ -150,11 +158,11 @@ func (a *api) startWhatsAppLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if known {
-		err = tx.QueryRowContext(r.Context(), `SELECT wa.id,wa.business_id,wa.device_jid FROM ipo_pos.whatsapp_accounts wa
+		err = tx.QueryRowContext(r.Context(), `SELECT wa.id,wa.business_id,wa.device_jid,wa.phone_number FROM ipo_pos.whatsapp_accounts wa
             JOIN ipo_pos.business_memberships m ON m.business_id=wa.business_id AND m.user_id=wa.linked_by_user_id
             JOIN ipo_pos.businesses b ON b.id=m.business_id
             WHERE wa.linked_by_user_id=$1 AND m.disabled_at IS NULL AND b.archived_at IS NULL
-            ORDER BY (wa.device_jid IS NOT NULL) DESC,wa.created_at,wa.id LIMIT 1`, user.UserID).Scan(&account, &user.BusinessID, &jid)
+            ORDER BY (wa.device_jid IS NOT NULL) DESC,wa.created_at,wa.id LIMIT 1`, user.UserID).Scan(&account, &user.BusinessID, &jid, &linkedPhone)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = tx.QueryRowContext(r.Context(), `INSERT INTO ipo_pos.whatsapp_accounts(business_id,label,linked_by_user_id)
                 VALUES($1,'POS login',$2) RETURNING id`, user.BusinessID, user.UserID).Scan(&account)
@@ -198,18 +206,35 @@ func (a *api) startWhatsAppLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	var expiry time.Time
 	var recoveryArg any = recoveryHash
+	var otpFailures any
+	var code string
 	if known && !jid.Valid {
 		recoveryArg = nil
+	} else if requestCode {
+		code, err = newRecoveryCode()
+		if err != nil {
+			dbFailure(w, err)
+			return
+		}
+		recoveryArg, otpFailures = recoveryCodeHash(token, code), 0
+		if linkedPhone.String != input.Phone {
+			userArg, businessArg, accountArg = nil, nil, nil
+		}
 	}
 	if err = tx.QueryRowContext(r.Context(), `INSERT INTO ipo_pos.login_attempts(token_hash,phone_number,user_id,business_id,whatsapp_account_id,device_name,
-        signup_user_id,signup_business_id,signup_account_id,recovery_hash,auth_generation)
+        signup_user_id,signup_business_id,signup_account_id,recovery_hash,auth_generation,otp_failures)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
-        (SELECT auth_generation FROM ipo_pos.whatsapp_accounts WHERE business_id=$4 AND id=$5)) RETURNING expires_at`, hash, input.Phone, userArg, businessArg, accountArg, input.Name, signupUser, signupBusiness, signupAccount, recoveryArg).Scan(&expiry); err != nil {
+        (SELECT auth_generation FROM ipo_pos.whatsapp_accounts WHERE business_id=$4 AND id=$5),$11) RETURNING expires_at`, hash, input.Phone, userArg, businessArg, accountArg, input.Name, signupUser, signupBusiness, signupAccount, recoveryArg, otpFailures).Scan(&expiry); err != nil {
 		dbFailure(w, err)
 		return
 	}
 	if err = tx.Commit(); err != nil {
 		dbFailure(w, err)
+		return
+	}
+	if code != "" {
+		a.whatsapp.queueRecoveryCode(r.Context(), a.whatsAppRecoverySender, input.Phone, code, expiry, userArg != nil)
+		writeJSON(w, 202, map[string]any{"attempt_token": token, "state": "pending", "expires_at": expiry, "next_step": "enter_recovery_code"})
 		return
 	}
 	if known && !jid.Valid {
@@ -248,11 +273,11 @@ func (a *api) whatsAppLoginStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	var business, account sql.NullString
 	var state string
-	var recovery bool
+	var recovery, usesCode bool
 	var expiry time.Time
 	err := a.db.QueryRowContext(r.Context(), `SELECT COALESCE(business_id,signup_business_id),COALESCE(whatsapp_account_id,signup_account_id),state,
-		recovery_hash IS NOT NULL,expires_at FROM ipo_pos.login_attempts
-        WHERE token_hash=$1 AND expires_at>now() AND consumed_at IS NULL`, hash).Scan(&business, &account, &state, &recovery, &expiry)
+		recovery_hash IS NOT NULL,otp_failures IS NOT NULL,expires_at FROM ipo_pos.login_attempts
+        WHERE token_hash=$1 AND expires_at>now() AND consumed_at IS NULL`, hash).Scan(&business, &account, &state, &recovery, &usesCode, &expiry)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 401, "invalid_token", "Token is invalid or expired")
 		return
@@ -263,6 +288,9 @@ func (a *api) whatsAppLoginStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	result := connectionState{State: state, NextStep: "send_recovery_message"}
 	result.ExpiresAt = expiry
+	if usesCode {
+		result.NextStep = "enter_recovery_code"
+	}
 	if state == "verified" {
 		result.NextStep = "exchange"
 	}

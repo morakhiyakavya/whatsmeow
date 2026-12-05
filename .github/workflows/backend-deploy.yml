@@ -103,6 +103,14 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service_id: srv-db5nundckfvc73arsvkg
+            health_url: https://whatsapp-pos-dev.onrender.com/health
+          - service_id: srv-dc7hut6i0phs73f23v6g
+            health_url: https://whatsmeow-fus0.onrender.com/health
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -110,8 +118,8 @@ jobs:
       - name: Deploy the tested commit and wait for Render
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-          RENDER_SERVICE_ID: srv-db5nundckfvc73arsvkg
-          RENDER_HEALTH_URL: https://whatsapp-pos-dev.onrender.com/health
+          RENDER_SERVICE_ID: ${{ matrix.service_id }}
+          RENDER_HEALTH_URL: ${{ matrix.health_url }}
         run: bash deploy/render/deploy.sh
 
   azure:

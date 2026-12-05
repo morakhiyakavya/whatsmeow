@@ -17,6 +17,7 @@ type configuration struct {
 	DatabaseURL, Addr, BusinessName, AdminName, AdminPhone, AdminPassword, WhatsAppDatabaseURL string
 	PasswordLogin                                                                              bool
 	DevelopmentSignup                                                                          bool
+	WhatsAppRecoverySender                                                                     string
 	SentryDSN, SentryEnvironment, SentryRelease                                                string
 	FCMProjectID, FCMCredentialsFile                                                           string
 	IPOJobToken, IPODatabaseURL                                                                string
@@ -72,6 +73,10 @@ func loadConfig(path string) (configuration, error) {
 		return c, errors.New("APP_ENV must be development or production")
 	}
 	c.DevelopmentSignup = environment == "development"
+	c.WhatsAppRecoverySender = get("WHATSAPP_RECOVERY_SENDER_PHONE")
+	if c.WhatsAppRecoverySender != "" && (!phonePattern.MatchString(c.WhatsAppRecoverySender) || c.WhatsAppDatabaseURL == "") {
+		return c, errors.New("WHATSAPP_RECOVERY_SENDER_PHONE requires an international phone number and WHATSAPP_DATABASE_URL")
+	}
 	c.AndroidUpdateDir, c.AndroidUpdateBusinessID = get("ANDROID_UPDATE_DIR"), get("ANDROID_UPDATE_BUSINESS_ID")
 	if c.AndroidUpdateBusinessID != "" && (c.AndroidUpdateDir == "" || !validUUID(c.AndroidUpdateBusinessID)) {
 		return c, errors.New("ANDROID_UPDATE_BUSINESS_ID must be a UUID and requires ANDROID_UPDATE_DIR")

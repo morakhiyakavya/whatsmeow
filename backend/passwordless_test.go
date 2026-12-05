@@ -339,6 +339,34 @@ func testPasswordless(t *testing.T, dsn string, owner, db *sql.DB, app *api, adm
 		public.t = t
 		testRecovery(t, owner, db, app, public, s, fake, user, business, account)
 	})
+	t.Run("Recover with a plain WhatsApp code", func(t *testing.T) {
+		public.t, admin.t = t, t
+		const senderPhone = "+919000002062"
+		status, obj, _ := admin.request("POST", "/api/businesses/"+business+"/staff", map[string]string{"name": "Recovery sender fixture", "phone_number": senderPhone}, "")
+		expectStatus(t, 201, status, obj)
+		senderUser := field(t, obj, "user_id")
+		senderAttempt := start(senderPhone)
+		var senderAccount string
+		if err := owner.QueryRow(`SELECT id FROM ipo_pos.whatsapp_accounts WHERE linked_by_user_id=$1`, senderUser).Scan(&senderAccount); err != nil {
+			t.Fatal(err)
+		}
+		awaitConnection(t, s, business, senderAccount, "awaiting_phone")
+		sender := <-clients
+		delivery := &fakeConfirmationSender{}
+		sender.sender = delivery
+		pair(sender, "919000002062")
+		awaitConnection(t, s, business, senderAccount, "connected")
+		testRecoveryCode(t, owner, db, app, public, delivery, senderPhone, user)
+		reset()
+		status, obj, _ = public.request("POST", "/api/auth/whatsapp/exchange", map[string]string{"attempt_token": senderAttempt}, "")
+		expectStatus(t, 200, status, obj)
+		senderSession := public
+		senderSession.Token = field(t, obj, "access_token")
+		status, obj, _ = senderSession.request("POST", "/api/businesses/"+business+"/whatsapp-accounts/"+senderAccount+"/disconnect", nil, "")
+		expectStatus(t, 200, status, obj)
+		awaitConnection(t, s, business, senderAccount, "needs_relink")
+		reset()
+	})
 	// Restore a fixture-only session to exercise explicit remote unlink without new pairing.
 	tx, err := owner.BeginTx(ctx, nil)
 	if err != nil {

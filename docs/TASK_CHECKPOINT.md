@@ -13,6 +13,11 @@ Commit threshold: **3 completed tasks**. Follow the policy in `../AGENTS.md`.
    - Limits: final hosted verification is pending. No customer transaction or message was used for verification. This isolated release excludes the original checkout's unrelated pending work. Pending in this checkout: 1/3.
 
 ## Checkpoints
+### Batch 59 — Plain WhatsApp sign-in recovery
+
+Release the Android-requested six-digit recovery proof using the existing linked Whatsmeow worker. The sender's own login keeps primary-phone self-chat recovery. Verify the code against the original attempt and reuse the established session exchange. The release workflow now covers both Render services.
+
+Verified the isolated backend with disposable PostgreSQL including the complete API test suite, separate session-store tests and hosted schema setup. Applied the additive migration 028 once to the shared production database using the verified owner connection. The API role can read the new counter and cannot change it. Production delivery uses the existing Azure worker and requires its sender setting.
 
 ### Batch 58 — Transaction edits and revision-specific WhatsApp updates
 

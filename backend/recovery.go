@@ -68,7 +68,7 @@ func (s *whatsAppService) approveRecovery(ctx context.Context, device *store.Dev
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE ipo_pos.login_attempts a SET state='verified'
 		WHERE recovery_hash=$1 AND user_id=$2 AND business_id=$3 AND whatsapp_account_id=$4
-		AND auth_generation=$5 AND phone_number=$6 AND state='pending' AND consumed_at IS NULL
+		AND auth_generation=$5 AND phone_number=$6 AND state='pending' AND consumed_at IS NULL AND otp_failures IS NULL
 		AND expires_at>clock_timestamp() AND $7::timestamptz>=date_trunc('second',created_at)
 		AND $7::timestamptz<=clock_timestamp()+interval '5 seconds'`, hash, user.UserID, user.BusinessID,
 		account, generation, "+"+device.GetJID().User, event.Info.Timestamp)

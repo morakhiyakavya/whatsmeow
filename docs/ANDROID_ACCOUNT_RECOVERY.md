@@ -2,15 +2,44 @@
 
 The existing WhatsApp login endpoints now handle an already-linked account even
 when it has zero POS sessions. No authenticated device or logout request is needed.
-A link or supplied phone number never constitutes login proof. Recovery requires a
-fresh, explicit WhatsApp approval from the primary phone, then a one-use exchange
-from the Android installation that started that attempt. The backend sends no
-recovery message and does not disconnect or replace the WhatsApp device.
+A link or supplied phone number never constitutes login proof. Recovery uses a
+fresh WhatsApp code or a primary-phone self-chat approval, then a one-use exchange
+from the Android installation that started the attempt.
+
+## Plain WhatsApp recovery code
+
+Apply [migration 028](../database/028_whatsapp_recovery_codes.sql) before deploying
+the API. Set `WHATSAPP_RECOVERY_SENDER_PHONE` to the international number of the
+paired, connected Whatsmeow account that will send codes. The sender keeps its
+existing user permissions. With the setting absent, Android uses self-chat
+approval. The sender's own number always uses self-chat approval. First-time
+linking and older Android clients use the existing flow below.
+
+Set this on the API process that owns the sender's WhatsApp connection. With the
+edge router, `/api/auth/whatsapp/*` goes to Azure. Treat access to the sender's
+WhatsApp chats as sensitive because its sent messages contain active codes.
+
+Android opts in with `POST /api/auth/whatsapp/start?recovery=code`, using the same
+request body as the original start. A code challenge returns HTTP 202 with
+`attempt_token`, `state: "pending"`, `expires_at` and `next_step: "enter_recovery_code"`.
+The API uses the same response for eligible and unknown numbers. Only an eligible
+registered user with a matching linked WhatsApp account receives a plain message.
+The sender must be online. If delivery was interrupted, the user can request a
+new code. The public response does not confirm delivery or reveal the account.
+
+Submit `POST /api/auth/whatsapp/verify-code` with `attempt_token` and `code` as
+strings. The code may start with zero. A successful verification returns
+`{"state":"verified"}`. Then call the existing `exchange` endpoint with the same
+attempt token to issue the session and consume the proof. The server generates a
+fresh random code per attempt, expires it after three minutes, and permits five
+incorrect guesses. Requests for another code are at least 30 seconds apart per
+phone and share the existing sign-in limits. Code entry and resend never revoke
+POS access. Completing the verified exchange replaces existing POS sessions.
 
 ## Endpoints and approval
 
 All requests use HTTPS and JSON; all responses are `Cache-Control: no-store`.
-These three endpoints are public and require no bearer session. Unknown fields
+The sign-in endpoints are public and require no bearer session. Unknown fields
 are rejected. Never put secrets in URLs, logs, analytics or crash reports.
 
 1. POST `/api/auth/whatsapp/start`:

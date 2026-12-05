@@ -2,6 +2,7 @@
 GRANT CONNECT ON DATABASE :"database_name" TO :"api_role";
 GRANT USAGE ON SCHEMA ipo_pos TO :"api_role";
 GRANT SELECT ON ALL TABLES IN SCHEMA ipo_pos TO :"api_role";
+REVOKE ALL ON ipo_pos.platform_business_viewers FROM :"api_role";
 GRANT INSERT ON ipo_pos.users, ipo_pos.businesses, ipo_pos.business_memberships,
     ipo_pos.user_credentials, ipo_pos.manual_transaction_requests,
     ipo_pos.transaction_versions TO :"api_role";

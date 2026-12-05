@@ -205,6 +205,62 @@ func TestManualLedgerIntegration(t *testing.T) {
 	}
 	status, object, _ = client.request("GET", "/api/businesses/"+otherBusiness+"/customers", nil, "")
 	expectStatus(t, 403, status, object)
+	t.Run("Platform viewer permissions", func(t *testing.T) {
+		var userID string
+		if err := admin.QueryRow("SELECT id FROM ipo_pos.users WHERE phone_number=$1", bootstrap.AdminPhone).Scan(&userID); err != nil {
+			t.Fatal(err)
+		}
+		grant := "INSERT INTO ipo_pos.platform_business_viewers(user_id) VALUES($1)"
+		if _, err := db.Exec(grant, userID); err == nil {
+			t.Fatal("runtime role can grant platform viewing")
+		}
+		if _, err := admin.Exec(grant, userID); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := admin.Exec("DELETE FROM ipo_pos.platform_business_viewers WHERE user_id=$1", userID); err != nil {
+				t.Error(err)
+			}
+		})
+		var futureBusiness string
+		if err := admin.QueryRow("INSERT INTO ipo_pos.businesses(name) VALUES('Viewer fixture') RETURNING id").Scan(&futureBusiness); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := admin.Exec("UPDATE ipo_pos.businesses SET archived_at=now() WHERE id=$1", futureBusiness); err != nil {
+				t.Error(err)
+			}
+		})
+		viewer := client
+		viewer.t = t
+		code, profile, _ := viewer.request("GET", "/api/me", nil, "")
+		expectStatus(t, 200, code, profile)
+		roles := map[string]string{}
+		for _, entry := range profile["businesses"].([]any) {
+			business := entry.(map[string]any)
+			roles[field(t, business, "id")] = field(t, business, "role")
+		}
+		if roles[businessID] != "admin" || roles[otherBusiness] != "viewer" || roles[futureBusiness] != "viewer" {
+			t.Fatalf("wrong effective roles: %v", roles)
+		}
+		otherBase := "/api/businesses/" + otherBusiness
+		for _, route := range []string{"/staff", "/customers", "/transactions", "/data/sync", "/whatsapp-accounts"} {
+			code, body, _ := viewer.request("GET", otherBase+route, nil, "")
+			expectStatus(t, 200, code, body)
+		}
+		for _, route := range []string{"/staff", "/customers", "/transactions", "/whatsapp-accounts", "/contacts",
+			"/transactions/" + otherCustomer + "/confirmation/retry", "/whatsapp-accounts/" + otherCustomer + "/pair"} {
+			code, body, _ := viewer.request("POST", otherBase+route, map[string]string{}, "")
+			expectStatus(t, 403, code, body)
+		}
+		code, body, _ := viewer.request("GET", otherBase+"/whatsapp-accounts/"+otherCustomer+"/qr", nil, "")
+		expectStatus(t, 403, code, body)
+		if _, err := admin.Exec("DELETE FROM ipo_pos.platform_business_viewers WHERE user_id=$1", userID); err != nil {
+			t.Fatal(err)
+		}
+		code, body, _ = viewer.request("GET", otherBase+"/customers", nil, "")
+		expectStatus(t, 403, code, body)
+	})
 	t.Run("Private Android update across businesses", func(t *testing.T) {
 		otherBase := "/api/businesses/" + otherBusiness
 		secondClient := client

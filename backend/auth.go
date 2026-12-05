@@ -17,6 +17,29 @@ import (
 )
 
 type actor struct{ UserID, BusinessID, Role string }
+
+type businessPermission int
+
+const (
+	businessMember businessPermission = iota
+	businessAdmin
+	businessRead
+	businessAdminRead
+)
+
+func (permission businessPermission) allows(role string) bool {
+	switch role {
+	case "admin":
+		return true
+	case "cashier":
+		return permission == businessMember || permission == businessRead
+	case "viewer":
+		return permission == businessRead || permission == businessAdminRead
+	default:
+		return false
+	}
+}
+
 type loginWindow struct {
 	Count int
 	Until time.Time
@@ -183,7 +206,7 @@ func (a *api) authenticate(w http.ResponseWriter, r *http.Request) (string, bool
 	return userID, true
 }
 
-func (a *api) protect(admin bool, next func(http.ResponseWriter, *http.Request, actor)) http.HandlerFunc {
+func (a *api) protect(permission businessPermission, next func(http.ResponseWriter, *http.Request, actor)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := a.authenticate(w, r)
 		if !ok {
@@ -195,10 +218,9 @@ func (a *api) protect(admin bool, next func(http.ResponseWriter, *http.Request, 
 			return
 		}
 		var role string
-		err := a.db.QueryRowContext(r.Context(), `SELECT m.role FROM ipo_pos.business_memberships m
-            JOIN ipo_pos.businesses b ON b.id=m.business_id
-            WHERE m.business_id=$1 AND m.user_id=$2 AND m.disabled_at IS NULL AND b.archived_at IS NULL`, businessID, userID).Scan(&role)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && admin && role != "admin") {
+		err := a.db.QueryRowContext(r.Context(), `SELECT role FROM ipo_pos.business_access
+            WHERE business_id=$1 AND user_id=$2`, businessID, userID).Scan(&role)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && !permission.allows(role)) {
 			fail(w, 403, "forbidden", "You do not have access to this operation")
 			return
 		}
@@ -229,9 +251,8 @@ func (a *api) me(w http.ResponseWriter, r *http.Request) {
 	}
 	var data json.RawMessage
 	err := a.db.QueryRowContext(r.Context(), `SELECT jsonb_build_object('user_id',u.id,'name',u.name,'phone_number',u.phone_number,
-        'businesses',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',b.id,'name',b.name,'role',m.role) ORDER BY b.name,b.id)
-        FROM ipo_pos.business_memberships m JOIN ipo_pos.businesses b ON b.id=m.business_id
-        WHERE m.user_id=u.id AND m.disabled_at IS NULL AND b.archived_at IS NULL),'[]'::jsonb))
+        'businesses',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',b.business_id,'name',b.name,'role',b.role)
+        ORDER BY b.name,b.business_id) FROM ipo_pos.business_access b WHERE b.user_id=u.id),'[]'::jsonb))
         FROM ipo_pos.users u WHERE u.id=$1`, id).Scan(&data)
 	if err != nil {
 		dbFailure(w, err)

@@ -326,6 +326,18 @@ for WhatsApp-only authentication; it defaults to false.
 | View/create transactions and view history | Yes | Yes |
 | Edit or cancel confirmed transactions | Original creator only | Original creator only |
 
+An operator can grant platform-wide read access to an existing user through
+[migration 027](../database/027_platform_business_viewers.sql). In `/api/me`, every
+active business without a direct active membership appears with the `viewer` role.
+A direct membership keeps its assigned role. Viewer access covers business
+records, including customers, staff, contact directories, transactions, IPO
+reports and WhatsApp account summaries. Pairing codes, device operations,
+transaction changes and all other business writes require existing permissions.
+Grant or revoke access by inserting or deleting the user's UUID in
+`ipo_pos.platform_business_viewers` over the operator database connection. The
+runtime role needs `SELECT` on `ipo_pos.business_access` and has no privileges on
+the grants table. Apply the migration and view grant before deploying the API.
+
 There is no separate signup endpoint or client-supplied actor identity. Login attempts are
 limited to 10 per minute per source IP, with bounded process memory. The server
 does not trust forwarded-IP headers. Multi-instance deployment will need shared

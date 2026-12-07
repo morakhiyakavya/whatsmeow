@@ -973,15 +973,22 @@ missing customer phone or an unavailable/unauthorised sender rejects the creatio
 atomically. Omitting the new field preserves existing manual-entry behaviour.
 
 The transaction, initial immutable version, retry fingerprint and confirmation intent are
-saved in one transaction. The server composes one line from saved data:
-`{ipo} ipo {Buy|Sell} {forms} {form} {optional category} at {rate}`.
-The form includes its CE/PE value when applicable. CE, PE and SHARES always omit
-the category. RETAIL, RETAIL_199, SHNI, BHNI and SHAREHOLDER show `alloted` for category `none`;
-other category labels use spaces. Forms are the absolute quantity, and numeric
-values omit trailing decimal zeroes while preserving the rate's sign;
-clients cannot supply an arbitrary message body. The receipt is a snapshot of the
-initial transaction; later edits do not silently rewrite it. Replays reuse the transaction and
-confirmation and reject changed data or a different sender under the same key.
+saved in one transaction. The backend uses the saved IPO name in uppercase
+and applies one of three formats.
+
+| Trade | Example message |
+| --- | --- |
+| Application | `ENCUBE RETAIL SUB 1 10 FROM 500 MA BUY.` |
+| Shares | `ENCUBE 100 SHARES 500 na premium ma BUY.` |
+| CE or PE | `ENCUBE 40 PE 100 shares 500 na premium ma BUY` |
+
+Applications show `SUB 1`, `SUB 2` or `ALLOTTED`. This applies to RETAIL,
+RETAIL 199, SHNI, BHNI and SHAREHOLDER. Shares, CE and PE omit the category.
+The direction is `BUY` for positive quantities and `SELL` for negative quantities.
+The message uses the absolute quantity and trims trailing decimal zeroes while
+preserving the rate's sign. Clients cannot supply an arbitrary message body.
+The receipt preserves its saved transaction revision and wording on retry.
+Replays reject changed data or a different sender under the same key.
 
 For an edit, omitting `whatsapp_account_id` sends no update. Including it in the PUT
 body applies the same sender and recipient checks and saves a separate confirmation

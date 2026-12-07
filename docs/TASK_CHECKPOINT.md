@@ -13,6 +13,12 @@ Commit threshold: **3 completed tasks**. Follow the policy in `../AGENTS.md`.
    - Limits: final hosted verification is pending. No customer transaction or message was used for verification. This isolated release excludes the original checkout's unrelated pending work. Pending in this checkout: 1/3.
 
 ## Checkpoints
+### Batch 60 — WhatsApp confirmation wording for the private edition
+
+Use the new application, shares and CE/PE wording for private WhatsApp confirmations. Keep the edited-trade prefix, direction, signed rates and saved receipt replay. This isolated release does not add the Play API, change database schema or require an Android rebuild.
+
+Verified disposable PostgreSQL schema assertions and the confirmation API, simulated delivery and 18 formatting cases on the release base. Paths: `backend/confirmations.go`, `backend/confirmations_test.go`, `backend/confirmation_delivery_test.go`, `backend/README.md`, `docs/POS_AND_CONTACTS_GUIDE.md`, `docs/PROJECT_VISION.md` and this checkpoint.
+
 ### Batch 59 — Plain WhatsApp sign-in recovery
 
 Release the Android-requested six-digit recovery proof using the existing linked Whatsmeow worker. The sender's own login keeps primary-phone self-chat recovery. Verify the code against the original attempt and reuse the established session exchange. The release workflow now covers both Render services.

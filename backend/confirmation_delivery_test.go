@@ -170,7 +170,7 @@ func testConfirmationDelivery(t *testing.T, dsn string, db *sql.DB, cashier test
 	awaitConfirmation(t, db, business, restartID, "sent")
 	awaitConfirmation(t, db, business, backlogID, "sent")
 	sender.mu.Lock()
-	if sender.body != "Fixture IPO ipo Sell 2.5 CE (20) at -250" {
+	if sender.body != "FIXTURE IPO 20 CE 2.5 shares -250 na premium ma SELL" {
 		t.Error("sell delivery lost its direction or signed values")
 	}
 	sender.fail = true
@@ -213,7 +213,7 @@ func testConfirmationDelivery(t *testing.T, dsn string, db *sql.DB, cashier test
 		}
 		receipt := result["whatsapp_confirmation"].(map[string]any)
 		if receipt["status"] != "pending" || receipt["transaction_version"] != float64(2) ||
-			receipt["body"] != "Trade updated: Fixture IPO ipo Buy 2.5 CE (20) at 275" {
+			receipt["body"] != "Trade updated: FIXTURE IPO 20 CE 2.5 shares 275 na premium ma BUY" {
 			t.Fatalf("wrong revision receipt: %v", receipt)
 		}
 		code, result, _ = cashier.request("PUT", path, edit, "")

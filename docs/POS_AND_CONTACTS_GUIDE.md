@@ -801,20 +801,18 @@ ledger and no confirmation is queued.
 
 ## 10. WhatsApp confirmation and delivery status
 
-The backend composes a single line from saved data. For the example above, using
-the actual selected IPO name, the body is:
+The backend composes a single line from the saved trade. The CE trade above reads as follows.
 
 ```text
-Example IPO ipo Buy 2.5 CE (20) at 250
+EXAMPLE IPO 20 CE 2.5 shares 250 na premium ma BUY
 ```
 
-The format is `{ipo} ipo {Buy|Sell} {forms} {form} {optional category} at {rate}`.
-Positive quantity means Buy and negative quantity means Sell; the form count is
-always the absolute quantity. CE, PE and SHARES always omit the category; CE/PE
-retain their bracketed value. RETAIL, RETAIL_199, SHNI, BHNI and SHAREHOLDER show `alloted` for
-category `none`; `subject_1` and `subject_2` appear as `subject 1` and `subject 2`.
-Numeric values omit trailing decimal zeroes and retain the rate's sign, including
-negative and zero rates. The amount after `at` is the per-form rate.
+An application reads `ENCUBE RETAIL SUB 1 10 FROM 500 MA BUY.` The category is
+`SUB 1`, `SUB 2` or `ALLOTTED`. A direct share trade reads
+`ENCUBE 100 SHARES 500 na premium ma BUY.` Shares, CE and PE omit the category,
+and CE/PE show the option value before the trade type. A positive quantity means
+`BUY` and a negative quantity means `SELL`. The displayed quantity is always
+absolute. Numeric values omit trailing decimal zeroes and preserve the rate's sign.
 Previously saved confirmations retain their original body, including on retries.
 
 The recipient is the selected customer's stored phone. The sender is the creating

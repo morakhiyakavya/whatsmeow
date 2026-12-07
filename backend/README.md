@@ -285,6 +285,37 @@ The existing WhatsApp viewer can use the root `.env` without copying credentials
 This still displays text in the terminal. Live pairing requires scanning the QR
 code yourself; the old SQLite login and existing viewer configuration are preserved.
 
+## Venweb Play API
+
+Run a separate API process with `VENWEB_EDITION=play`, its own HTTPS origin and
+the core `DATABASE_URL`. Apply migration `029_play_sessions.sql` before upgrading
+the private API and starting the Play API. Use the shared business database for
+existing staff, customers and trades. Leave WhatsApp worker, development signup,
+private APK updates, IPO import jobs and FCM sender settings on the private
+deployment. The Play process accepts registration of FCM devices if the app
+uses the same Firebase project. The existing worker can deliver shared business and
+directory invalidations to those devices.
+
+Create or reset an individual Play password for an existing staff user. Run the
+backend binary with a trusted database owner connection and
+`-set-play-password +91…`, passing a password of 12–72 UTF-8 bytes on stdin.
+Use a masked prompt or your operator secret store. The command revokes that user's
+Play sessions and leaves private sessions and business memberships intact.
+
+The Play API issues rotating credentials through `POST /api/auth/password`,
+accepting `phone_number`, `password` and `device_name`. Trade saves with
+`share_receipt: true` return an optional `whatsapp_draft` from the saved
+revision. The Play API excludes linked-device, profile, private APK update and
+confirmation routes and rejects transaction requests that specify a WhatsApp
+sender. When retrieving a save after a later edit, the draft is null.
+
+On the existing Azure VM, the Play service uses the same release binary and its
+own loopback listener on port 8181. Its Caddy site serves the separate Play HTTPS
+origin. Use the core API runtime connection in the restricted Play environment
+file. Deploy the session-isolation revision to all private API origins before
+provisioning Play logins. The private release helper restarts the Play service
+when it replaces or rolls back the shared binary.
+
 ## Authentication and permissions
 
 Passwordless login approves WhatsApp phone-number linking for a provisioned staff

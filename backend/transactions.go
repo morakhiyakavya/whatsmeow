@@ -27,11 +27,13 @@ type transactionFields struct {
 }
 type transactionCreate struct {
 	transactionFields
+	ShareReceipt      bool    `json:"share_receipt,omitempty"`
 	Reason            string  `json:"change_reason"`
 	WhatsAppAccountID *string `json:"whatsapp_account_id,omitempty"`
 }
 type transactionEdit struct {
 	transactionFields
+	ShareReceipt      bool    `json:"share_receipt,omitempty"`
 	ExpectedVersion   int     `json:"expected_version"`
 	Reason            string  `json:"change_reason"`
 	WhatsAppAccountID *string `json:"whatsapp_account_id,omitempty"`
@@ -101,6 +103,9 @@ func (a *api) createTransaction(w http.ResponseWriter, r *http.Request, user act
 	}
 	var input transactionCreate
 	if !decode(w, r, &input) || !input.validate(w) {
+		return
+	}
+	if !a.validateTransactionDelivery(w, input.WhatsAppAccountID, input.ConversationID, input.ShareReceipt) {
 		return
 	}
 	if !optionalUUID(input.WhatsAppAccountID) {
@@ -173,6 +178,12 @@ func (a *api) createTransaction(w http.ResponseWriter, r *http.Request, user act
 			return
 		}
 	}
+	if input.ShareReceipt {
+		if err = receiptDraftResponse(r, tx, user, createdID, 1, &data); err != nil {
+			dbFailure(w, err)
+			return
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		dbFailure(w, err)
 		return
@@ -218,6 +229,9 @@ func (a *api) editTransaction(w http.ResponseWriter, r *http.Request, user actor
 		fail(w, 400, "invalid_reason", "change_reason must contain at most 2048 bytes")
 		return
 	}
+	if !a.validateTransactionDelivery(w, input.WhatsAppAccountID, input.ConversationID, input.ShareReceipt) {
+		return
+	}
 	if !optionalUUID(input.WhatsAppAccountID) {
 		fail(w, 400, "invalid_sender", "Supply a valid whatsapp_account_id")
 		return
@@ -231,10 +245,10 @@ func (a *api) editTransaction(w http.ResponseWriter, r *http.Request, user actor
 	var data json.RawMessage
 	err = tx.QueryRowContext(r.Context(), `UPDATE ipo_pos.transactions AS t SET
         ipo_id=$4,customer_id=$5,occurred_at=$6,form_type_code=$7,category=$8,ce_pe_value=$9,quantity=$10,rate=$11,
-        salesperson_user_id=$12,conversation_id=$13,changed_by_user_id=$14,automation_run_id=NULL,
+        salesperson_user_id=$12,conversation_id=CASE WHEN $16 THEN t.conversation_id ELSE $13 END,changed_by_user_id=$14,automation_run_id=NULL,
         version=version+1,change_reason=$15 WHERE business_id=$1 AND id=$2 AND version=$3
         AND created_by_user_id=$14 AND status='confirmed' RETURNING `+transactionJSON,
-		user.BusinessID, id, input.ExpectedVersion, input.IPOID, input.CustomerID, input.OccurredAt, input.FormType, input.Category, input.CEPE, input.Quantity, input.Rate, input.StaffID, input.ConversationID, user.UserID, input.Reason).Scan(&data)
+		user.BusinessID, id, input.ExpectedVersion, input.IPOID, input.CustomerID, input.OccurredAt, input.FormType, input.Category, input.CEPE, input.Quantity, input.Rate, input.StaffID, input.ConversationID, user.UserID, input.Reason, a.playEdition).Scan(&data)
 	if !checkUpdate(w, r, tx, user, id, "edit", err) {
 		return
 	}
@@ -243,6 +257,12 @@ func (a *api) editTransaction(w http.ResponseWriter, r *http.Request, user actor
 			return
 		}
 		if err = confirmationResponse(r, tx, user, id, input.ExpectedVersion+1, &data); err != nil {
+			dbFailure(w, err)
+			return
+		}
+	}
+	if input.ShareReceipt {
+		if err = receiptDraftResponse(r, tx, user, id, input.ExpectedVersion+1, &data); err != nil {
 			dbFailure(w, err)
 			return
 		}

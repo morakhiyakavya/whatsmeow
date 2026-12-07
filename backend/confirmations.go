@@ -61,6 +61,22 @@ func (a *api) retryConfirmation(w http.ResponseWriter, r *http.Request, user act
 	writeJSON(w, 200, json.RawMessage(data))
 }
 
+const receiptBodySQL = `CASE WHEN t.version=1 THEN '' ELSE 'Trade updated: ' END ||
+        format('%s %s%s %s %s %s %s%s',
+            upper(replace(replace(i.name,E'\n',' '),E'\r',' ')),
+            CASE WHEN t.form_type_code='SHARES' THEN ''
+                 WHEN t.form_type_code IN ('CE','PE') THEN format('%s %s ',trim_scale(t.ce_pe_value),t.form_type_code)
+                 ELSE format('%s %s ',replace(t.form_type_code,'_',' '),
+                     CASE t.category WHEN 'subject_1' THEN 'SUB 1' WHEN 'subject_2' THEN 'SUB 2' ELSE 'ALLOTTED' END)
+            END,
+            trim_scale(abs(t.quantity)),
+            CASE WHEN t.form_type_code='SHARES' THEN 'SHARES'
+                 WHEN t.form_type_code IN ('CE','PE') THEN 'shares' ELSE 'FROM' END,
+            trim_scale(t.rate),
+            CASE WHEN t.form_type_code IN ('SHARES','CE','PE') THEN 'na premium ma' ELSE 'MA' END,
+            CASE WHEN t.quantity > 0 THEN 'BUY' ELSE 'SELL' END,
+            CASE WHEN t.form_type_code IN ('CE','PE') THEN '' ELSE '.' END)`
+
 func queueConfirmation(w http.ResponseWriter, r *http.Request, tx *sql.Tx, user actor, id, account string) bool {
 	var jid sql.NullString
 	err := tx.QueryRowContext(r.Context(), activeWhatsAppAccount, user.BusinessID, account, user.UserID).Scan(&jid)
@@ -81,21 +97,7 @@ func queueConfirmation(w http.ResponseWriter, r *http.Request, tx *sql.Tx, user 
         (business_id,transaction_id,transaction_version,whatsapp_account_id,created_by_user_id,
         sender_device_jid,recipient_phone_number,body)
         SELECT t.business_id,t.id,t.version,$3,$4,$5,c.phone_number,
-        CASE WHEN t.version=1 THEN '' ELSE 'Trade updated: ' END ||
-        format('%s %s%s %s %s %s %s%s',
-            upper(replace(replace(i.name,E'\n',' '),E'\r',' ')),
-            CASE WHEN t.form_type_code='SHARES' THEN ''
-                 WHEN t.form_type_code IN ('CE','PE') THEN format('%s %s ',trim_scale(t.ce_pe_value),t.form_type_code)
-                 ELSE format('%s %s ',replace(t.form_type_code,'_',' '),
-                     CASE t.category WHEN 'subject_1' THEN 'SUB 1' WHEN 'subject_2' THEN 'SUB 2' ELSE 'ALLOTTED' END)
-            END,
-            trim_scale(abs(t.quantity)),
-            CASE WHEN t.form_type_code='SHARES' THEN 'SHARES'
-                 WHEN t.form_type_code IN ('CE','PE') THEN 'shares' ELSE 'FROM' END,
-            trim_scale(t.rate),
-            CASE WHEN t.form_type_code IN ('SHARES','CE','PE') THEN 'na premium ma' ELSE 'MA' END,
-            CASE WHEN t.quantity > 0 THEN 'BUY' ELSE 'SELL' END,
-            CASE WHEN t.form_type_code IN ('CE','PE') THEN '' ELSE '.' END)
+        `+receiptBodySQL+`
         FROM ipo_pos.transactions t JOIN ipo_pos.customers c ON c.business_id=t.business_id AND c.id=t.customer_id
         JOIN ipo_pos.ipos i ON i.id=t.ipo_id WHERE t.business_id=$1 AND t.id=$2 AND c.phone_number IS NOT NULL`,
 		user.BusinessID, id, account, user.UserID, jid.String)

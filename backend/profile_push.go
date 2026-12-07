@@ -140,7 +140,7 @@ func deliverContactPush(ctx context.Context, db *sql.DB, sender pushSender, stre
 		JOIN ipo_pos.business_memberships member ON member.business_id=target.business_id AND member.user_id=p.user_id
 		JOIN ipo_pos.businesses business ON business.id=target.business_id
 		WHERE p.installation_id=$1 AND p.generation=$2 AND p.user_id=$3
-		AND target.linked_by_user_id=p.user_id AND target.auth_generation=$6 AND target.device_jid IS NOT NULL
+		AND NOT s.play_session AND target.linked_by_user_id=p.user_id AND target.auth_generation=$6 AND target.device_jid IS NOT NULL
 		AND target.unlinked_at IS NULL AND member.disabled_at IS NULL AND business.archived_at IS NULL
 		AND COALESCE(s.refresh_expires_at,s.expires_at)>now() AND `+sessionEligible,
 			job.installation, job.deviceGeneration, job.user, job.business, job.account, job.authGeneration).Scan(&token)

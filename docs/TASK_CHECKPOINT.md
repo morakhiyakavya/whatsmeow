@@ -13,6 +13,19 @@ Commit threshold: **3 completed tasks**. Follow the policy in `../AGENTS.md`.
    - Limits: final hosted verification is pending. No customer transaction or message was used for verification. This isolated release excludes the original checkout's unrelated pending work. Pending in this checkout: 1/3.
 
 ## Checkpoints
+### Batch 61 — Venweb Play API
+
+Deploy a separate Play API for the first Play release. Its password sessions are
+isolated from linked WhatsApp sessions, and its prefilled receipt uses the same
+formatter as the private confirmation. The Azure service listens on loopback
+port 8181 and has a separate HTTPS origin.
+
+The full backend tests, disposable PostgreSQL schema and hosted setup, session
+store tests, and backend vet passed. Applied migration 029 on the hosted
+database as the verified migration owner and confirmed the session constraint
+and zero initial Play sessions. Production routing, device sign-in, and Play
+Store submission are tracked separately.
+
 ### Batch 60 — WhatsApp confirmation wording for the private edition
 
 Use the new application, shares and CE/PE wording for private WhatsApp confirmations. Keep the edited-trade prefix, direction, signed rates and saved receipt replay. This isolated release does not add the Play API, change database schema or require an Android rebuild.

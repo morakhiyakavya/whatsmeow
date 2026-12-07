@@ -15,6 +15,7 @@ import (
 
 type configuration struct {
 	DatabaseURL, Addr, BusinessName, AdminName, AdminPhone, AdminPassword, WhatsAppDatabaseURL string
+	PlayEdition                                                                                bool
 	PasswordLogin                                                                              bool
 	DevelopmentSignup                                                                          bool
 	WhatsAppRecoverySender                                                                     string
@@ -73,6 +74,13 @@ func loadConfig(path string) (configuration, error) {
 		return c, errors.New("APP_ENV must be development or production")
 	}
 	c.DevelopmentSignup = environment == "development"
+	switch get("VENWEB_EDITION") {
+	case "", "private":
+	case "play":
+		c.PlayEdition = true
+	default:
+		return c, errors.New("VENWEB_EDITION must be private or play")
+	}
 	c.WhatsAppRecoverySender = get("WHATSAPP_RECOVERY_SENDER_PHONE")
 	if c.WhatsAppRecoverySender != "" && (!phonePattern.MatchString(c.WhatsAppRecoverySender) || c.WhatsAppDatabaseURL == "") {
 		return c, errors.New("WHATSAPP_RECOVERY_SENDER_PHONE requires an international phone number and WHATSAPP_DATABASE_URL")
@@ -92,6 +100,10 @@ func loadConfig(path string) (configuration, error) {
 	}
 	if c.FCMProjectID != "" && (!firebaseProjectPattern.MatchString(c.FCMProjectID) || c.FCMCredentialsFile == "" || c.WhatsAppDatabaseURL == "") {
 		return c, errors.New("FCM_PROJECT_ID requires a valid Firebase project ID, GOOGLE_APPLICATION_CREDENTIALS and WHATSAPP_DATABASE_URL")
+	}
+	if c.PlayEdition && (c.PasswordLogin || c.DevelopmentSignup || c.WhatsAppDatabaseURL != "" ||
+		c.AndroidUpdateDir != "" || c.IPOJobToken != "" || c.FCMProjectID != "") {
+		return c, errors.New("Play API requires production configuration without private services or jobs")
 	}
 	c.SentryDSN, c.SentryEnvironment, c.SentryRelease = get("SENTRY_DSN"), get("SENTRY_ENVIRONMENT"), get("SENTRY_RELEASE")
 	if c.SentryEnvironment == "" {

@@ -86,7 +86,7 @@ func (a *api) lookupContact(w http.ResponseWriter, r *http.Request, user actor) 
         WHERE n.business_id=$1 AND n.phone_number=$2
     ), display_names AS (`+contactDisplayNames+`), registration AS (
         SELECT registered,checked_at FROM ipo_pos.whatsapp_number_checks
-        WHERE business_id=$1 AND phone_number=$2
+        WHERE NOT $4::boolean AND business_id=$1 AND phone_number=$2
     ) SELECT jsonb_build_object('phone_number',$2::text,
 		'display_name',(SELECT to_jsonb(d)-'phone_number' FROM display_names d),
         'whatsapp_registered',(SELECT registered FROM registration),
@@ -101,7 +101,7 @@ func (a *api) lookupContact(w http.ResponseWriter, r *http.Request, user actor) 
             (SELECT jsonb_build_object('name',name,'source','customer_record','customer_id',id,
                 'supplied_by_user_id',name_supplied_by_user_id) FROM customers)
             ELSE (SELECT jsonb_build_object('name',name,'source',source,'supplied_by_user_id',supplied_by_user_id)
-                FROM names ORDER BY updated_at DESC,supplied_by_user_id LIMIT 1) END)`, user.BusinessID, phone, user.UserID)
+                FROM names ORDER BY updated_at DESC,supplied_by_user_id LIMIT 1) END)`, user.BusinessID, phone, user.UserID, a.playEdition)
 }
 
 func (a *api) listContacts(w http.ResponseWriter, r *http.Request, user actor) {

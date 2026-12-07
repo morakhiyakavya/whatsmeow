@@ -17,7 +17,7 @@ type appSession struct {
 	RefreshExpiresAt  time.Time `json:"refresh_expires_at"`
 	SessionID         string    `json:"session_id"`
 	UserID            string    `json:"user_id"`
-	WhatsAppAccountID string    `json:"whatsapp_account_id"`
+	WhatsAppAccountID string    `json:"whatsapp_account_id,omitempty"`
 }
 
 // Lock bindings before sessions/tokens, matching the revocation trigger's lock order.
@@ -37,11 +37,15 @@ func issueLinkedSession(ctx context.Context, tx *sql.Tx, user, business, account
 	if err != nil {
 		return appSession{}, err
 	}
+	return issueAppSession(ctx, tx, user, business, account, generation, name, existingID, expectedRefresh, false)
+}
+
+func issueAppSession(ctx context.Context, tx *sql.Tx, user, business, account string, generation int64, name, existingID string, expectedRefresh []byte, play bool) (appSession, error) {
 	if existingID != "" {
-		// Binding locks precede session locks, matching the revocation trigger's order.
+		// Check the refresh credential again under a row lock before rotating it.
 		var valid bool
-		err = tx.QueryRowContext(ctx, `SELECT true FROM ipo_pos.login_sessions WHERE id=$1 AND user_id=$2
-		AND refresh_hash=$3 AND refresh_expires_at>now() FOR UPDATE`, existingID, user, expectedRefresh).Scan(&valid)
+		err := tx.QueryRowContext(ctx, `SELECT true FROM ipo_pos.login_sessions WHERE id=$1 AND user_id=$2
+		AND refresh_hash=$3 AND play_session=$4 AND refresh_expires_at>now() FOR UPDATE`, existingID, user, expectedRefresh, play).Scan(&valid)
 		if err != nil {
 			return appSession{}, err
 		}
@@ -57,11 +61,11 @@ func issueLinkedSession(ctx context.Context, tx *sql.Tx, user, business, account
 	now := time.Now().UTC()
 	result := appSession{AccessToken: token, RefreshToken: refresh, TokenType: "Bearer", ExpiresAt: now.Add(15 * time.Minute), RefreshExpiresAt: now.Add(30 * 24 * time.Hour), UserID: user, WhatsAppAccountID: account}
 	err = tx.QueryRowContext(ctx, `INSERT INTO ipo_pos.login_sessions
-        (token_hash,user_id,expires_at,business_id,whatsapp_account_id,auth_generation,device_name,refresh_hash,refresh_expires_at,id)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE(NULLIF($10,'')::uuid,gen_random_uuid()))
+        (token_hash,user_id,expires_at,business_id,whatsapp_account_id,auth_generation,device_name,refresh_hash,refresh_expires_at,id,play_session)
+        VALUES($1,$2,$3,NULLIF($4,'')::uuid,NULLIF($5,'')::uuid,NULLIF($6::bigint,0),$7,$8,$9,COALESCE(NULLIF($10,'')::uuid,gen_random_uuid()),$11)
         ON CONFLICT(id) DO UPDATE SET token_hash=EXCLUDED.token_hash,refresh_hash=EXCLUDED.refresh_hash,
         expires_at=EXCLUDED.expires_at,refresh_expires_at=EXCLUDED.refresh_expires_at
-        RETURNING id`, hash, user, result.ExpiresAt, business, account, generation, name, refreshHash, result.RefreshExpiresAt, existingID).Scan(&result.SessionID)
+        RETURNING id`, hash, user, result.ExpiresAt, business, account, generation, name, refreshHash, result.RefreshExpiresAt, existingID, play).Scan(&result.SessionID)
 	return result, err
 }
 
@@ -350,7 +354,7 @@ func (a *api) exchangeWhatsAppLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, err = tx.ExecContext(r.Context(), `SELECT set_config('venweb.auth_reason','recovery_replaced',true),set_config('venweb.auth_release',$1,true)`, a.release); err == nil {
-			_, err = tx.ExecContext(r.Context(), `DELETE FROM ipo_pos.login_sessions WHERE user_id=$1`, user)
+			_, err = tx.ExecContext(r.Context(), `DELETE FROM ipo_pos.login_sessions WHERE user_id=$1 AND NOT play_session`, user)
 		}
 		if err != nil {
 			dbFailure(w, err)
@@ -410,8 +414,8 @@ func (a *api) refreshSession(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	var user, business, account, name, id string
 	var generation int64
-	err = tx.QueryRowContext(r.Context(), `SELECT s.user_id,s.business_id,s.whatsapp_account_id,s.auth_generation,s.device_name,s.id
-		FROM ipo_pos.login_sessions s`+sessionJoins+`WHERE s.refresh_hash=$1 AND s.refresh_expires_at>now() AND `+sessionEligible, hash).Scan(&user, &business, &account, &generation, &name, &id)
+	err = tx.QueryRowContext(r.Context(), `SELECT s.user_id,COALESCE(s.business_id::text,''),COALESCE(s.whatsapp_account_id::text,''),COALESCE(s.auth_generation,0),s.device_name,s.id
+		FROM ipo_pos.login_sessions s`+sessionJoins+`WHERE s.refresh_hash=$1 AND s.play_session=$2 AND s.refresh_expires_at>now() AND `+sessionEligible, hash, a.playEdition).Scan(&user, &business, &account, &generation, &name, &id)
 	if errors.Is(err, sql.ErrNoRows) {
 		_ = tx.Rollback()
 		a.recordRefreshRejection(r.Context(), hash)
@@ -423,7 +427,12 @@ func (a *api) refreshSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Retain the device/session ID and any outstanding device token while rotating both credentials.
-	result, err := issueLinkedSession(r.Context(), tx, user, business, account, generation, name, id, hash)
+	var result appSession
+	if a.playEdition {
+		result, err = issuePlaySession(r.Context(), tx, user, name, id, hash)
+	} else {
+		result, err = issueLinkedSession(r.Context(), tx, user, business, account, generation, name, id, hash)
+	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			_ = tx.Rollback()
@@ -581,8 +590,8 @@ func (a *api) listSessions(w http.ResponseWriter, r *http.Request) {
 	current, _ := sessionHash(r)
 	queryJSON(w, r, a.db, 200, `SELECT jsonb_build_object('items',COALESCE(jsonb_agg(to_jsonb(d) ORDER BY d.created_at DESC,d.id),'[]'::jsonb)) FROM
         (SELECT s.id,s.device_name,s.created_at,s.expires_at,s.refresh_expires_at,s.whatsapp_account_id,(s.token_hash=$2) AS current
-        FROM ipo_pos.login_sessions s`+sessionJoins+`WHERE s.user_id=$1 AND `+sessionEligible+`
-        AND (s.expires_at>now() OR s.refresh_expires_at>now()) ORDER BY s.created_at DESC,s.id LIMIT 100) d`, user, current)
+        FROM ipo_pos.login_sessions s`+sessionJoins+`WHERE s.user_id=$1 AND s.play_session=$3 AND `+sessionEligible+`
+        AND (s.expires_at>now() OR s.refresh_expires_at>now()) ORDER BY s.created_at DESC,s.id LIMIT 100) d`, user, current, a.playEdition)
 }
 
 func (a *api) removeSession(w http.ResponseWriter, r *http.Request) {
@@ -595,7 +604,7 @@ func (a *api) removeSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid_id", "Invalid session ID")
 		return
 	}
-	if err := a.deleteSessions(r.Context(), "device_removed", `DELETE FROM ipo_pos.login_sessions WHERE user_id=$1 AND id=$2`, user, id); err != nil {
+	if err := a.deleteSessions(r.Context(), "device_removed", `DELETE FROM ipo_pos.login_sessions WHERE user_id=$1 AND id=$2 AND play_session=$3`, user, id, a.playEdition); err != nil {
 		dbFailure(w, err)
 		return
 	}
@@ -607,7 +616,7 @@ func (a *api) logoutAll(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := a.deleteSessions(r.Context(), "logout_all", `DELETE FROM ipo_pos.login_sessions WHERE user_id=$1`, user); err != nil {
+	if err := a.deleteSessions(r.Context(), "logout_all", `DELETE FROM ipo_pos.login_sessions WHERE user_id=$1 AND play_session=$2`, user, a.playEdition); err != nil {
 		dbFailure(w, err)
 		return
 	}

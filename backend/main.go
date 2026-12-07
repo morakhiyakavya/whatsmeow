@@ -33,6 +33,7 @@ type api struct {
 	dummyHash                                 []byte
 	whatsapp                                  *whatsAppService
 	ipoDatabase                               *sql.DB
+	playEdition                               bool
 	passwordLogin                             bool
 	developmentSignup                         bool
 	whatsAppRecoverySender                    string
@@ -47,15 +48,19 @@ func main() {
 
 	envPath := flag.String("env", "../.env", "local configuration file")
 	bootstrap := flag.Bool("bootstrap", false, "create the initial business/admin, then exit")
+	setPassword := flag.String("set-play-password", "", "set or reset an existing staff password for this international phone (read password from stdin)")
 	flag.Parse()
-	if err := run(*envPath, *bootstrap); err != nil {
+	if err := run(*envPath, *bootstrap, *setPassword); err != nil {
 		// Driver errors and connection URLs may contain credentials.
 		log.Print(err)
 		os.Exit(1)
 	}
 }
 
-func run(envPath string, bootstrap bool) error {
+func run(envPath string, bootstrap bool, setPassword string) error {
+	if setPassword != "" && bootstrap {
+		return errors.New("select one operator command")
+	}
 	config, err := loadConfig(envPath)
 	if err != nil {
 		return err
@@ -84,6 +89,9 @@ func run(envPath string, bootstrap bool) error {
 	}
 	if bootstrap {
 		return bootstrapAdmin(ctx, db, config)
+	}
+	if setPassword != "" {
+		return setPlayPassword(ctx, db, setPassword, os.Stdin)
 	}
 	var schemaReady bool
 	if err := db.QueryRowContext(ctx, `SELECT to_regclass('ipo_pos.login_attempts') IS NOT NULL
@@ -119,6 +127,12 @@ func run(envPath string, bootstrap bool) error {
 	if err != nil {
 		return errors.New("could not initialize authentication")
 	}
+	var playSessionsReady bool
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM information_schema.columns
+		WHERE table_schema='ipo_pos' AND table_name='login_sessions' AND column_name='play_session')`).Scan(&playSessionsReady); err != nil || !playSessionsReady {
+		return errors.New("apply database/029_play_sessions.sql before starting the API")
+	}
+	app.playEdition = config.PlayEdition
 	app.passwordLogin = config.PasswordLogin
 	app.developmentSignup = config.DevelopmentSignup
 	app.whatsAppRecoverySender = config.WhatsAppRecoverySender
@@ -189,21 +203,12 @@ func run(envPath string, bootstrap bool) error {
 func (a *api) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", a.health)
-	mux.HandleFunc("POST /internal/jobs/ipo-refresh", a.triggerIPORefresh)
-	mux.HandleFunc("POST /api/login", a.login)
 	mux.HandleFunc("POST /api/logout", a.logout)
 	mux.HandleFunc("PUT /api/push-devices/{installationID}", a.registerPushDevice)
-	mux.HandleFunc("POST /api/auth/whatsapp/start", a.startWhatsAppLogin)
-	mux.HandleFunc("POST /api/auth/whatsapp/status", a.whatsAppLoginStatus)
-	mux.HandleFunc("POST /api/auth/whatsapp/verify-code", a.verifyWhatsAppRecoveryCode)
-	mux.HandleFunc("POST /api/auth/whatsapp/exchange", a.exchangeWhatsAppLogin)
 	mux.HandleFunc("POST /api/auth/refresh", a.refreshSession)
-	mux.HandleFunc("POST /api/auth/device-tokens", a.createDeviceToken)
-	mux.HandleFunc("POST /api/auth/device-tokens/exchange", a.exchangeDeviceToken)
 	mux.HandleFunc("GET /api/sessions", a.listSessions)
 	mux.HandleFunc("DELETE /api/sessions/{id}", a.removeSession)
 	mux.HandleFunc("POST /api/logout-all", a.logoutAll)
-	mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts/{id}/disconnect", a.protect(businessMember, a.disconnectWhatsAppAccount))
 	mux.HandleFunc("GET /api/me", a.me)
 	mux.HandleFunc("GET /api/businesses/{businessID}/staff", a.protect(businessAdminRead, a.listStaff))
 	mux.HandleFunc("POST /api/businesses/{businessID}/staff", a.protect(businessAdmin, a.createStaff))
@@ -213,7 +218,6 @@ func (a *api) routes() http.Handler {
 	mux.HandleFunc("GET /api/businesses/{businessID}/contacts", a.protect(businessRead, a.lookupContact))
 	mux.HandleFunc("GET /api/businesses/{businessID}/contacts/sync", a.protect(businessRead, a.syncContactDirectory))
 	mux.HandleFunc("GET /api/businesses/{businessID}/data/sync", a.protect(businessRead, a.syncBusinessData))
-	mux.HandleFunc("GET /api/businesses/{businessID}/android-update", a.protect(businessRead, a.androidUpdate))
 	mux.HandleFunc("DELETE /api/businesses/{businessID}/contacts", a.protect(businessMember, a.removeContactName))
 	mux.HandleFunc("GET /api/businesses/{businessID}/ipos", a.protect(businessRead, a.listIPOs))
 	mux.HandleFunc("GET /api/businesses/{businessID}/ipos/import-status", a.protect(businessRead, a.ipoImportStatus))
@@ -224,24 +228,38 @@ func (a *api) routes() http.Handler {
 	mux.HandleFunc("GET /api/businesses/{businessID}/dashboard/ipos/{ipoID}", a.protect(businessRead, a.getLivePosition))
 	mux.HandleFunc("GET /api/businesses/{businessID}/dashboard/ipos", a.protect(businessRead, a.listPositionBooks))
 	mux.HandleFunc("GET /api/businesses/{businessID}/form-types", a.protect(businessRead, a.listFormTypes))
-	mux.HandleFunc("GET /api/businesses/{businessID}/whatsapp-accounts", a.protect(businessRead, a.listWhatsAppAccounts))
-	mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts", a.protect(businessMember, a.createWhatsAppAccount))
-	mux.HandleFunc("GET /api/businesses/{businessID}/whatsapp-accounts/{id}", a.protect(businessRead, a.getWhatsAppAccount))
-	mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts/{id}/pair", a.protect(businessMember, a.pairWhatsAppAccount))
-	mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts/{id}/connect", a.protect(businessMember, a.connectWhatsAppAccount))
-	mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts/{id}/check-number", a.protect(businessMember, a.checkWhatsAppNumber))
-	mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts/{id}/contact-profile", a.protect(businessMember, a.whatsAppContactProfile))
-	mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts/{id}/prepare-recipient", a.protect(businessMember, a.whatsAppPrepareRecipient))
-	mux.HandleFunc("GET /api/businesses/{businessID}/whatsapp-accounts/{id}/connection", a.protect(businessMember, a.whatsAppConnection))
-	mux.HandleFunc("GET /api/businesses/{businessID}/whatsapp-accounts/{id}/qr", a.protect(businessMember, a.whatsAppQR))
 	mux.HandleFunc("GET /api/businesses/{businessID}/transactions", a.protect(businessRead, a.listTransactions))
 	mux.HandleFunc("POST /api/businesses/{businessID}/transactions", a.protect(businessMember, a.createTransaction))
 	mux.HandleFunc("GET /api/businesses/{businessID}/transactions/{id}", a.protect(businessRead, a.getTransaction))
 	mux.HandleFunc("PUT /api/businesses/{businessID}/transactions/{id}", a.protect(businessMember, a.editTransaction))
 	mux.HandleFunc("POST /api/businesses/{businessID}/transactions/{id}/cancel", a.protect(businessMember, a.cancelTransaction))
 	mux.HandleFunc("GET /api/businesses/{businessID}/transactions/{id}/history", a.protect(businessRead, a.transactionHistory))
-	mux.HandleFunc("GET /api/businesses/{businessID}/transactions/{id}/confirmation", a.protect(businessRead, a.getConfirmation))
-	mux.HandleFunc("POST /api/businesses/{businessID}/transactions/{id}/confirmation/retry", a.protect(businessMember, a.retryConfirmation))
+	if a.playEdition {
+		mux.HandleFunc("POST /api/auth/password", a.login)
+	} else {
+		mux.HandleFunc("POST /internal/jobs/ipo-refresh", a.triggerIPORefresh)
+		mux.HandleFunc("POST /api/login", a.login)
+		mux.HandleFunc("POST /api/auth/whatsapp/start", a.startWhatsAppLogin)
+		mux.HandleFunc("POST /api/auth/whatsapp/status", a.whatsAppLoginStatus)
+		mux.HandleFunc("POST /api/auth/whatsapp/verify-code", a.verifyWhatsAppRecoveryCode)
+		mux.HandleFunc("POST /api/auth/whatsapp/exchange", a.exchangeWhatsAppLogin)
+		mux.HandleFunc("POST /api/auth/device-tokens", a.createDeviceToken)
+		mux.HandleFunc("POST /api/auth/device-tokens/exchange", a.exchangeDeviceToken)
+		mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts/{id}/disconnect", a.protect(businessMember, a.disconnectWhatsAppAccount))
+		mux.HandleFunc("GET /api/businesses/{businessID}/android-update", a.protect(businessRead, a.androidUpdate))
+		mux.HandleFunc("GET /api/businesses/{businessID}/whatsapp-accounts", a.protect(businessRead, a.listWhatsAppAccounts))
+		mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts", a.protect(businessMember, a.createWhatsAppAccount))
+		mux.HandleFunc("GET /api/businesses/{businessID}/whatsapp-accounts/{id}", a.protect(businessRead, a.getWhatsAppAccount))
+		mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts/{id}/pair", a.protect(businessMember, a.pairWhatsAppAccount))
+		mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts/{id}/connect", a.protect(businessMember, a.connectWhatsAppAccount))
+		mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts/{id}/check-number", a.protect(businessMember, a.checkWhatsAppNumber))
+		mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts/{id}/contact-profile", a.protect(businessMember, a.whatsAppContactProfile))
+		mux.HandleFunc("POST /api/businesses/{businessID}/whatsapp-accounts/{id}/prepare-recipient", a.protect(businessMember, a.whatsAppPrepareRecipient))
+		mux.HandleFunc("GET /api/businesses/{businessID}/whatsapp-accounts/{id}/connection", a.protect(businessMember, a.whatsAppConnection))
+		mux.HandleFunc("GET /api/businesses/{businessID}/whatsapp-accounts/{id}/qr", a.protect(businessMember, a.whatsAppQR))
+		mux.HandleFunc("GET /api/businesses/{businessID}/transactions/{id}/confirmation", a.protect(businessRead, a.getConfirmation))
+		mux.HandleFunc("POST /api/businesses/{businessID}/transactions/{id}/confirmation/retry", a.protect(businessMember, a.retryConfirmation))
+	}
 	observed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		defer func() {

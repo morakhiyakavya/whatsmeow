@@ -85,7 +85,7 @@ func (l *loginLimiter) allow(remote string) bool {
 func validPassword(s string) bool { return len(s) >= 12 && len(s) <= 72 }
 
 func (a *api) login(w http.ResponseWriter, r *http.Request) {
-	if !a.passwordLogin {
+	if !a.playEdition && !a.passwordLogin {
 		fail(w, 403, "password_login_disabled", "Use WhatsApp login or a device login token")
 		return
 	}
@@ -95,6 +95,7 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Phone    string `json:"phone_number"`
 		Password string `json:"password"`
+		Name     string `json:"device_name"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -103,8 +104,23 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "invalid_credentials", "Invalid phone number or password")
 		return
 	}
+	if a.playEdition && !deviceName(w, &input.Name) {
+		return
+	}
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if a.playEdition {
+		if _, err = tx.ExecContext(r.Context(), playPasswordLockShared, input.Phone); err != nil {
+			dbFailure(w, err)
+			return
+		}
+	}
 	var id, hash string
-	err := a.db.QueryRowContext(r.Context(), `SELECT u.id,c.password_hash FROM ipo_pos.users u
+	err = tx.QueryRowContext(r.Context(), `SELECT u.id,c.password_hash FROM ipo_pos.users u
         JOIN ipo_pos.user_credentials c ON c.user_id=u.id
         WHERE u.phone_number=$1 AND u.disabled_at IS NULL`, input.Phone).Scan(&id, &hash)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -120,18 +136,29 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "invalid_credentials", "Invalid phone number or password")
 		return
 	}
+	if a.playEdition {
+		result, err := issuePlaySession(r.Context(), tx, id, input.Name, "", nil)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				fail(w, 401, "invalid_credentials", "Invalid phone number or password")
+			} else {
+				dbFailure(w, err)
+			}
+			return
+		}
+		if err = tx.Commit(); err != nil {
+			dbFailure(w, err)
+			return
+		}
+		writeJSON(w, 200, result)
+		return
+	}
 	token, hashToken, err := newSecret()
 	if err != nil {
 		fail(w, 500, "internal_error", "Could not create a session")
 		return
 	}
 	expiry := time.Now().UTC().Add(12 * time.Hour)
-	tx, err := a.db.BeginTx(r.Context(), nil)
-	if err != nil {
-		dbFailure(w, err)
-		return
-	}
-	defer tx.Rollback()
 	if _, err = tx.ExecContext(r.Context(), `SELECT set_config('venweb.auth_reason','session_expired',true),set_config('venweb.auth_release',$1,true)`, a.release); err != nil {
 		dbFailure(w, err)
 		return
@@ -194,7 +221,7 @@ func (a *api) authenticate(w http.ResponseWriter, r *http.Request) (string, bool
 	}
 	var userID string
 	err := a.db.QueryRowContext(r.Context(), `SELECT s.user_id FROM ipo_pos.login_sessions s`+sessionJoins+`
-        WHERE s.token_hash=$1 AND s.expires_at>now() AND `+sessionEligible, hash).Scan(&userID)
+        WHERE s.token_hash=$1 AND s.play_session=$2 AND s.expires_at>now() AND `+sessionEligible, hash, a.playEdition).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 401, "unauthorized", "Session is invalid or expired")
 		return "", false

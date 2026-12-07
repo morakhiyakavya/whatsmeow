@@ -39,7 +39,7 @@ func (a *api) syncContactDirectory(w http.ResponseWriter, r *http.Request, user 
 			WHERE $4<'contact' OR $4='contact' AND d.phone_number>$5 ORDER BY d.phone_number LIMIT ($6+1))
 		UNION ALL (SELECT 'registration',n.phone_number,jsonb_build_object('phone_number',n.phone_number,
 			'registered',n.registered,'checked_at',n.checked_at) FROM ipo_pos.whatsapp_number_checks n
-			WHERE n.business_id=$1 AND ($4<'registration' OR $4='registration' AND n.phone_number>$5)
+			WHERE NOT $9::boolean AND n.business_id=$1 AND ($4<'registration' OR $4='registration' AND n.phone_number>$5)
 			ORDER BY n.phone_number LIMIT ($6+1))
 	), matches AS (
 		SELECT e.* FROM entries e CROSS JOIN version v WHERE (kind,id)>($4,$5)
@@ -50,7 +50,7 @@ func (a *api) syncContactDirectory(w http.ResponseWriter, r *http.Request, user 
 		'items',COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY kind,id) FROM visible e),'[]'::jsonb),
 		'next_kind',CASE WHEN (SELECT count(*) FROM matches)>$6 THEN (SELECT kind FROM visible ORDER BY kind DESC,id DESC LIMIT 1) END,
 		'next_id',CASE WHEN (SELECT count(*) FROM matches)>$6 THEN (SELECT id FROM visible ORDER BY kind DESC,id DESC LIMIT 1) END)
-	FROM version v`, user.BusinessID, nil, user.UserID, kind, id, p.Limit, since, expected).Scan(&data)
+	FROM version v`, user.BusinessID, nil, user.UserID, kind, id, p.Limit, since, expected, a.playEdition).Scan(&data)
 	if err != nil {
 		dbFailure(w, err)
 		return

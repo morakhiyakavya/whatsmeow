@@ -85,16 +85,17 @@ func (a *api) recordRefreshRejection(ctx context.Context, hash []byte) {
 		WHEN s.id IS NULL THEN 'unknown_refresh'
 		WHEN u.disabled_at IS NOT NULL THEN 'user_disabled'
 		WHEN s.refresh_expires_at<=now() THEN 'refresh_expired'
+		WHEN s.play_session THEN 'unknown_refresh'
 		WHEN wa.id IS NULL OR wa.device_jid IS NULL OR wa.unlinked_at IS NOT NULL
 		  OR wa.auth_generation<>s.auth_generation OR wa.linked_by_user_id<>s.user_id THEN 'link_changed'
 		WHEN m.user_id IS NULL OR m.disabled_at IS NOT NULL THEN 'membership_disabled'
 		WHEN b.archived_at IS NOT NULL THEN 'business_archived'
 		ELSE 'unknown_refresh' END,$2
-		FROM (SELECT 1) seed LEFT JOIN ipo_pos.login_sessions s ON s.refresh_hash=$1
+		FROM (SELECT 1) seed LEFT JOIN ipo_pos.login_sessions s ON s.refresh_hash=$1 AND s.play_session=$3
 		LEFT JOIN ipo_pos.users u ON u.id=s.user_id
 		LEFT JOIN ipo_pos.whatsapp_accounts wa ON wa.business_id=s.business_id AND wa.id=s.whatsapp_account_id
 		LEFT JOIN ipo_pos.business_memberships m ON m.business_id=s.business_id AND m.user_id=s.user_id
-		LEFT JOIN ipo_pos.businesses b ON b.id=s.business_id`, hash, a.release)
+		LEFT JOIN ipo_pos.businesses b ON b.id=s.business_id`, hash, a.release, a.playEdition)
 	if err != nil {
 		// Never log the query, driver error or supplied credential.
 		log.Print("authentication diagnostic write failed")

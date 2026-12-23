@@ -93,8 +93,9 @@ func studioTotals(r *http.Request, tx *sql.Tx, s studioSnapshot) (studioOverview
     ), issues AS (
       SELECT i.id,i.code,i.name,i.board,i.opens_on,i.closes_on,i.listing_on,i.lot_size,
         i.price_high::text AS price_high,a.gmp::text AS gmp, coalesce(t.trades,0) AS trades,
-        hidden.archived, visibility.on_dashboard
+        hidden.archived, visibility.on_dashboard, art.identity_slot
       FROM ipo_pos.ipos i `+ipoLifecycleJoin+`
+      LEFT JOIN ipo_pos.studio_identities art ON art.ipo_id=i.id
       CROSS JOIN LATERAL (SELECT i.archived_at IS NOT NULL OR coalesce(i.source_status,'') IN ('withdrawn','postponed') AS archived) hidden
       CROSS JOIN LATERAL (SELECT NOT hidden.archived AND (lifecycle.selectable_until IS NULL
           OR coalesce(ipo_dates.listing_day + 1,lifecycle.selectable_until) >= $2::date) AS on_dashboard) visibility

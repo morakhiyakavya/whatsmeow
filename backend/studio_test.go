@@ -3,6 +3,7 @@ package main
 import (
 	"math/big"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -141,6 +142,9 @@ func checkStudioListingWindow(t *testing.T, client testClient, base, traded stri
 	seen := map[string]any{}
 	for _, row := range body["desk"].(map[string]any)["ipos"].([]any) {
 		issue := row.(map[string]any)
+		if slot, ok := issue["identity_slot"].(float64); !ok || slot < 0 || slot > 511 {
+			t.Fatalf("invalid Studio identity for %v: %v", issue["id"], issue["identity_slot"])
+		}
 		seen[issue["code"].(string)] = issue["on_dashboard"]
 		if issue["id"] == traded {
 			seen["traded"] = issue["on_dashboard"]
@@ -201,6 +205,11 @@ func checkStudioRead(t *testing.T, client testClient, base, ipo string) {
 	code, home, _ := client.request("GET", base+"/studio", nil, "")
 	expectStatus(t, 200, code, home)
 	stamp := field(t, home, "stamp")
+	// Installed Studio clients validate this shape before reading the new identity field.
+	parts := strings.Split(stamp, ".")
+	if len(parts) != 3 || parts[0] != home["revision"] || parts[2] != home["date"] {
+		t.Fatalf("invalid Studio snapshot stamp %q", stamp)
+	}
 	code, cached, _ := client.request("GET", base+"/studio?since="+stamp, nil, "")
 	expectStatus(t, 200, code, cached)
 	if cached["unchanged"] != true || cached["desk"] != nil {

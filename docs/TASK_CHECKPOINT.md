@@ -13,6 +13,14 @@ Commit threshold: **3 completed tasks**. Follow the policy in `../AGENTS.md`.
    - Limits: final hosted verification is pending. No customer transaction or message was used for verification. This isolated release excludes the original checkout's unrelated pending work. Pending in this checkout: 1/3.
 
 ## Checkpoints
+### Batch 65 — Studio IPO identities (23 December 2026 IST)
+
+1. Persist Hybrid IPO identities for Studio Play and Direct. Migration 031 assigns one stable drawing and accent per IPO, backfills the existing catalogue and avoids active duplicates where possible. The dashboard includes the slot with the original stamp format.
+2. Prepare the requested production release for both editions. Both health routes expose the identity capability. Migration 031 and the API role's SELECT grant committed together. The restricted API role verified 172 assignments for 172 IPOs, 18 distinct drawings across 18 active IPOs, an enabled insert trigger and no write privileges on the identity table.
+   - Verification included local and hosted setup fixtures on disposable PostgreSQL 17, all 512 active pairs, archival reuse, overflow, the full backend suite, the affected Studio tests after preserving the stamp format, combined Play and Direct health checks, Go vet and the Linux amd64 build.
+   - Paths include `backend/README.md`, `backend/main.go`, `backend/studio.go`, `backend/studio_test.go`, `backend/play_edition_test.go`, `database/031_studio_identities.sql`, `database/Setup-Supabase.psql`, `database/Test-Schema.ps1`, `database/schema_test.sql`, `scripts/Setup-LocalDatabase.ps1` and `docs/TASK_CHECKPOINT.md`.
+   - Isolated Studio deployment at the user's request. The November enrichment follow-up remains separate.
+
 ### Batch 64 — Studio dashboard listing window (23 December 2026 IST)
 
 1. Include active IPOs through the calendar day after listing in India.

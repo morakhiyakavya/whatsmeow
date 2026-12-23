@@ -566,6 +566,15 @@ off Home. Traded IPOs remain in the response for search and history regardless
 of this flag. Turnover includes all confirmed trades for the day. A successful
 `/health` advertises this behaviour with `X-Venweb-Studio-Window: 1`.
 
+Apply `database/031_studio_identities.sql` once and refresh `database/api_grants.sql`
+before starting either edition. The API needs SELECT on `ipo_pos.studio_identities`.
+Each Studio IPO has a permanent `identity_slot` from 0 to 511. Its low six bits
+pick the Hybrid drawing and the next three pick the accent. New IPOs prefer
+unused drawings, then unused pairs among active listings. With all 512 in use
+the first choice is reused. A later change to listing dates or status never
+reassigns the icon, even if two listings become active together again.
+Both health routes advertise this response format with `X-Venweb-Studio-Identities: 1`.
+
 The Studio stamp covers the business revision, directory revision and IST date.
 Read history in descending order of occurrence time and ID. Only the first page
 includes a count. On HTTP 409, refresh the home snapshot and restart pagination.

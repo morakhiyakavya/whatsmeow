@@ -160,3 +160,32 @@ BEGIN
 END;
 $$;
 ROLLBACK;
+
+-- Exercise ordinary inserts, a multi-row import, exhaustion, and catalogue corrections.
+BEGIN;
+SET LOCAL search_path = ipo_pos, pg_catalog;
+DO $$
+DECLARE
+    first_id uuid := '11111111-1111-1111-1111-111111111111';
+    first_slot integer;
+BEGIN
+    INSERT INTO ipos(id,code,name) VALUES(first_id,'FIRST','Initial');
+    SELECT identity_slot INTO STRICT first_slot FROM studio_identities WHERE ipo_id=first_id;
+    IF first_slot<>1 THEN RAISE EXCEPTION 'Studio seed diverged from Android'; END IF;
+    INSERT INTO ipos(code,name) VALUES('MERIDIAN','Meridian Energy');
+    IF (SELECT identity_slot FROM studio_identities JOIN ipos ON id=ipo_id WHERE code='MERIDIAN')<>0
+        THEN RAISE EXCEPTION 'Meridian lost its original artwork'; END IF;
+    INSERT INTO ipos(code,name) SELECT 'IPO-'||n,'Example '||n FROM generate_series(3,64) n;
+    IF (SELECT count(DISTINCT identity_slot % 64) FROM studio_identities)<>64
+        THEN RAISE EXCEPTION 'An available drawing was skipped'; END IF;
+    INSERT INTO ipos(code,name) SELECT 'IPO-'||n,'Example '||n FROM generate_series(65,512) n;
+    IF (SELECT count(DISTINCT identity_slot) FROM studio_identities)<>512
+        THEN RAISE EXCEPTION 'Premature duplicate pairing'; END IF;
+    UPDATE ipos SET code='RENAMED',archived_at=now() WHERE id=first_id;
+    INSERT INTO ipos(code,name) VALUES('REUSE','Replacement');
+    IF (SELECT count(*) FROM studio_identities WHERE identity_slot=first_slot)<>2
+        THEN RAISE EXCEPTION 'Expected reuse without changing the archived identity'; END IF;
+    INSERT INTO ipos(code,name) VALUES('OVERFLOW','Overflow');
+    IF (SELECT count(*) FROM studio_identities)<>514 THEN RAISE EXCEPTION 'Missing identity'; END IF;
+END $$;
+ROLLBACK;

@@ -132,8 +132,10 @@ func run(envPath string, bootstrap bool, setPassword string) error {
 	if err = db.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM information_schema.columns
 		WHERE table_schema='ipo_pos' AND table_name='login_sessions' AND column_name='play_session')
 		AND EXISTS (SELECT FROM information_schema.columns WHERE table_schema='ipo_pos'
-		AND table_name='ipo_dashboard_assumption_versions' AND column_name='shareholder_lots')`).Scan(&editionsReady); err != nil || !editionsReady {
-		return errors.New("apply migrations through database/030_shareholder_lots.sql before starting the API")
+		AND table_name='ipo_dashboard_assumption_versions' AND column_name='shareholder_lots')
+		AND to_regclass('ipo_pos.studio_identities') IS NOT NULL
+		AND has_table_privilege(current_user,'ipo_pos.studio_identities','SELECT')`).Scan(&editionsReady); err != nil || !editionsReady {
+		return errors.New("apply migrations through database/031_studio_identities.sql and refresh API grants before starting the API")
 	}
 	app.playEdition = config.PlayEdition
 	app.combinedEdition = config.CombinedEdition
@@ -320,6 +322,7 @@ func (a *api) health(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Venweb-Studio-Inputs", "1")
 	w.Header().Set("X-Venweb-Studio-Window", "1")
+	w.Header().Set("X-Venweb-Studio-Identities", "1")
 	status := map[string]any{"status": "ok"}
 	if a.combinedEdition {
 		status["play"] = true

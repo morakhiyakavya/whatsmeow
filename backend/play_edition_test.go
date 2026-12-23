@@ -86,6 +86,13 @@ func TestPlayEditionIntegration(t *testing.T) {
 	defer shared.Close()
 	playClient.URL, playClient.HTTP = shared.URL+"/play", shared.Client()
 	privateClient.URL, privateClient.HTTP = shared.URL, shared.Client()
+	for _, client := range []testClient{privateClient, playClient} {
+		status, body, headers := client.request("GET", "/health", nil, "")
+		expectStatus(t, 200, status, body)
+		if headers.Get("X-Venweb-Studio-Identities") != "1" {
+			t.Errorf("Studio identity support missing on %s", client.URL)
+		}
+	}
 	for _, path := range []string{"/api/auth/password", "/play/api/auth/whatsapp/start", "/play/api/login", "/play/internal/jobs/ipo-refresh"} {
 		recorder := httptest.NewRecorder()
 		combined.ServeHTTP(recorder, httptest.NewRequest("POST", path, nil))

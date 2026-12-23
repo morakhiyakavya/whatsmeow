@@ -34,6 +34,7 @@ type api struct {
 	whatsapp                                  *whatsAppService
 	ipoDatabase                               *sql.DB
 	playEdition                               bool
+	combinedEdition                           bool
 	passwordLogin                             bool
 	developmentSignup                         bool
 	whatsAppRecoverySender                    string
@@ -133,6 +134,7 @@ func run(envPath string, bootstrap bool, setPassword string) error {
 		return errors.New("apply database/029_play_sessions.sql before starting the API")
 	}
 	app.playEdition = config.PlayEdition
+	app.combinedEdition = config.CombinedEdition
 	app.passwordLogin = config.PasswordLogin
 	app.developmentSignup = config.DevelopmentSignup
 	app.whatsAppRecoverySender = config.WhatsAppRecoverySender
@@ -313,6 +315,11 @@ func (a *api) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := map[string]any{"status": "ok"}
+	if a.combinedEdition {
+		status["play"] = true
+		status["whatsapp"] = a.whatsapp != nil
+		status["android_updates"] = a.androidUpdateDir != ""
+	}
 	if a.azureVM != nil {
 		status["azure_vm"] = a.azureVM.status.Load()
 	}

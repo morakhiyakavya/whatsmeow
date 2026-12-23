@@ -13,6 +13,22 @@ Commit threshold: **3 completed tasks**. Follow the policy in `../AGENTS.md`.
    - Limits: final hosted verification is pending. No customer transaction or message was used for verification. This isolated release excludes the original checkout's unrelated pending work. Pending in this checkout: 1/3.
 
 ## Checkpoints
+### Voroa release branch — fallback and imports
+
+Added a non-owner worker role grant script, per-feature routing, shared
+failover for the two editions, and half-hour imports to the Mumbai service.
+Retired the Azure deployment job. Night uses its own Render on-commit deploy.
+PostgreSQL integration tests exercised the worker grants and the existing
+session boundaries. The routing tests and both Wrangler dry runs passed.
+Live readiness, account access and real exchange responses are verified separately.
+
+Paths include `database/worker_grants.sql`, `backend/ipo_import_test.go`,
+`backend/main.go`, `railpack.json`, `.github/workflows/backend-deploy.yml`,
+`deploy/edge-router/README.md`, `deploy/edge-router/worker.mjs`,
+`deploy/edge-router/worker.test.mjs`, `deploy/edge-router/wrangler.toml`,
+`deploy/edge-router/play.mjs`, `deploy/edge-router/wrangler.play.toml`,
+and `docs/TASK_CHECKPOINT.md`.
+
 ### Voroa release branch — combined API
 
 Production Render and the Voroa image serve Direct and Play from the same

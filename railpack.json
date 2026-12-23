@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.railpack.com",
+  "steps": {
+    "build": {
+      "commands": [
+        { "src": ".", "dest": "." },
+        "CGO_ENABLED=0 go -C backend build -mod=readonly -tags netgo,timetzdata -trimpath -ldflags='-s -w' -o ../out ."
+      ]
+    }
+  },
+  "deploy": {
+    "inputs": ["...", { "local": true, "include": ["database/supabase-ca.crt"] }],
+    "startCommand": "./out"
+  }
+}

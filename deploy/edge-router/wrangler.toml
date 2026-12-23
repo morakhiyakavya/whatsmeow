@@ -5,10 +5,10 @@ compatibility_date = "2026-12-01"
 [vars]
 DAY = "https://whatsapp-pos-dev.onrender.com"
 NIGHT = "https://whatsmeow-fus0.onrender.com"
-AZURE = "https://172-198-153-142.sslip.io"
+# Set VOROA to the verified HTTPS service origin with wrangler secret put VOROA.
 
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/5 * * * *", "15,45 * * * *"]
 
 [[durable_objects.bindings]]
 name = "HANDOFF"

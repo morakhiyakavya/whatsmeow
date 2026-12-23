@@ -122,14 +122,49 @@ func TestIPOCatalogueIntegration(t *testing.T) {
 	collect := func(context.Context) ([]ipoSourceIssue, map[string]string) {
 		return []ipoSourceIssue{item}, map[string]string{"current": "ok", "upcoming": "ok", "past": "ok"}
 	}
-	if found, err := runIPOImport(ctx, db, collect); err != nil || !found {
+	// Migrate once as the owner, then run both background services with DML only.
+	owner, err := openWhatsAppService(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner.close()
+	workerGrants, err := os.ReadFile("../database/worker_grants.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`CREATE ROLE worker_test NOLOGIN;` + strings.ReplaceAll(string(workerGrants), `:"worker_role"`, "worker_test")); err != nil {
+		t.Fatal(err)
+	}
+	workerDSN := dsn + "&role=worker_test"
+	if !strings.Contains(dsn, "?") {
+		workerDSN = dsn + "?role=worker_test"
+	}
+	service, err := openWhatsAppService(ctx, workerDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.close()
+	worker, err := openIPOImportDatabase(ctx, workerDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.Close()
+	var restricted bool
+	if err = worker.QueryRow(`SELECT current_user='worker_test'
+		AND NOT has_schema_privilege('whatsapp','CREATE')
+		AND NOT has_table_privilege('ipo_pos.user_credentials','SELECT')
+		AND NOT has_table_privilege('ipo_pos.transactions','UPDATE')
+		AND NOT has_table_privilege('whatsapp.whatsmeow_version','UPDATE')`).Scan(&restricted); err != nil || !restricted {
+		t.Fatal("worker has unexpected permissions", err)
+	}
+	if found, err := runIPOImport(ctx, worker, collect); err != nil || !found {
 		t.Fatal(found, err)
 	}
 	var importedID string
 	if err = db.QueryRow(`SELECT id FROM ipo_pos.ipos WHERE source_issue_id='SOURCEFIXTURE'`).Scan(&importedID); err != nil || importedID == manualID {
 		t.Fatal("manual row was merged", err)
 	}
-	if err = saveSourceIPOs(ctx, db, []ipoSourceIssue{item}); err != nil {
+	if err = saveSourceIPOs(ctx, worker, []ipoSourceIssue{item}); err != nil {
 		t.Fatal(err)
 	}
 	var replayID, jobStatus string

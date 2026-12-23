@@ -1,0 +1,13 @@
+**
+!**/*.go
+!go.mod
+!go.sum
+!backend/go.mod
+!backend/go.sum
+!store/sqlstore/upgrades/*.sql
+!argo/argo-wire-type-store.argo
+!argo/name-to-queryids.json
+!reportingfields.json
+!database/supabase-ca.crt
+**/*_test.go
+secrets

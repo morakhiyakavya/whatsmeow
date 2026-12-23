@@ -18,6 +18,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/store/sqlstore/upgrades"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -107,12 +108,7 @@ func openWhatsAppService(ctx context.Context, dsn string) (*whatsAppService, err
 	container := sqlstore.NewWithDB(db, "pgx", nil)
 	readyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err = db.PingContext(readyCtx); err == nil {
-		_, err = db.ExecContext(readyCtx, "CREATE SCHEMA IF NOT EXISTS whatsapp")
-	}
-	if err == nil {
-		err = container.Upgrade(readyCtx)
-	}
+	err = prepareWhatsAppStore(readyCtx, db, container)
 	if err != nil {
 		_ = db.Close()
 		return nil, errors.New("WhatsApp storage setup failed; check credentials, schema permissions and server availability")
@@ -128,6 +124,29 @@ func openWhatsAppService(ctx context.Context, dsn string) (*whatsAppService, err
 	s.wg.Add(1)
 	go s.listenForWork(config)
 	return s, nil
+}
+
+func prepareWhatsAppStore(ctx context.Context, db *sql.DB, container *sqlstore.Container) error {
+	// A runtime-only login must never attempt DDL on the shared session store.
+	var canMigrate bool
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(has_schema_privilege(to_regnamespace('whatsapp'),'CREATE'),
+		has_database_privilege(current_database(),'CREATE'))`).Scan(&canMigrate); err != nil {
+		return err
+	}
+	if canMigrate {
+		if _, err := db.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS whatsapp"); err != nil {
+			return err
+		}
+		return container.Upgrade(ctx)
+	}
+	var version, compat int
+	if err := db.QueryRowContext(ctx, "SELECT version,compat FROM whatsapp.whatsmeow_version").Scan(&version, &compat); err != nil {
+		return err
+	}
+	if version < len(upgrades.Table) || compat > len(upgrades.Table) {
+		return errors.New("incompatible WhatsApp store schema")
+	}
+	return nil
 }
 
 func (s *whatsAppService) close() {

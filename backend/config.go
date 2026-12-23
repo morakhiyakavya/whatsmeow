@@ -16,6 +16,7 @@ import (
 type configuration struct {
 	DatabaseURL, Addr, BusinessName, AdminName, AdminPhone, AdminPassword, WhatsAppDatabaseURL string
 	PlayEdition                                                                                bool
+	CombinedEdition                                                                            bool
 	PasswordLogin                                                                              bool
 	DevelopmentSignup                                                                          bool
 	WhatsAppRecoverySender                                                                     string
@@ -61,9 +62,6 @@ func loadConfig(path string) (configuration, error) {
 		return values[key]
 	}
 	c := configuration{DatabaseURL: get("DATABASE_URL"), Addr: get("API_ADDR"), BusinessName: get("BOOTSTRAP_BUSINESS_NAME"), AdminName: get("BOOTSTRAP_ADMIN_NAME"), AdminPhone: get("BOOTSTRAP_ADMIN_PHONE"), AdminPassword: get("BOOTSTRAP_ADMIN_PASSWORD"), WhatsAppDatabaseURL: get("WHATSAPP_DATABASE_URL")}
-	if c.AzureVM, err = loadAzureVMConfig(get); err != nil {
-		return c, err
-	}
 	setting := get("ALLOW_PASSWORD_LOGIN")
 	if setting != "" && setting != "true" && setting != "false" {
 		return c, errors.New("ALLOW_PASSWORD_LOGIN must be true or false")
@@ -74,12 +72,24 @@ func loadConfig(path string) (configuration, error) {
 		return c, errors.New("APP_ENV must be development or production")
 	}
 	c.DevelopmentSignup = environment == "development"
-	switch get("VENWEB_EDITION") {
+	edition := get("VENWEB_EDITION")
+	if edition == "" && get("RENDER") == "true" && environment == "production" {
+		edition = "combined"
+	}
+	switch edition {
 	case "", "private":
+		if c.AzureVM, err = loadAzureVMConfig(get); err != nil {
+			return c, err
+		}
 	case "play":
 		c.PlayEdition = true
+	case "combined":
+		if environment != "production" || c.PasswordLogin {
+			return c, errors.New("combined hosting requires APP_ENV=production and private password login disabled")
+		}
+		c.CombinedEdition = true
 	default:
-		return c, errors.New("VENWEB_EDITION must be private or play")
+		return c, errors.New("VENWEB_EDITION must be private, play or combined")
 	}
 	c.WhatsAppRecoverySender = get("WHATSAPP_RECOVERY_SENDER_PHONE")
 	if c.WhatsAppRecoverySender != "" && (!phonePattern.MatchString(c.WhatsAppRecoverySender) || c.WhatsAppDatabaseURL == "") {
@@ -103,7 +113,7 @@ func loadConfig(path string) (configuration, error) {
 	}
 	if c.PlayEdition && (c.PasswordLogin || c.DevelopmentSignup || c.WhatsAppDatabaseURL != "" ||
 		c.AndroidUpdateDir != "" || c.IPOJobToken != "" || c.FCMProjectID != "") {
-		return c, errors.New("Play API requires production configuration without private services or jobs")
+		return c, errors.New("the Play API requires production configuration without private services or jobs")
 	}
 	c.SentryDSN, c.SentryEnvironment, c.SentryRelease = get("SENTRY_DSN"), get("SENTRY_ENVIRONMENT"), get("SENTRY_RELEASE")
 	if c.SentryEnvironment == "" {

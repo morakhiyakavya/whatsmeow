@@ -38,6 +38,35 @@ func TestIPOJobConfiguration(t *testing.T) {
 	}
 }
 
+func TestCombinedConfiguration(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/app")
+	t.Setenv("WHATSAPP_DATABASE_URL", "postgres://localhost/worker")
+	t.Setenv("VENWEB_EDITION", "combined")
+	t.Setenv("ALLOW_PASSWORD_LOGIN", "false")
+	t.Setenv("APP_ENV", "production")
+	path := filepath.Join(t.TempDir(), "missing.env")
+	cfg, err := loadConfig(path)
+	if err != nil || !cfg.CombinedEdition || cfg.PlayEdition || cfg.WhatsAppDatabaseURL == "" {
+		t.Fatalf("combined production configuration: %v", err)
+	}
+	t.Setenv("APP_ENV", "development")
+	if _, err := loadConfig(path); err == nil {
+		t.Fatal("combined mode must not enable self-signup")
+	}
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("RENDER", "true")
+	t.Setenv("VENWEB_EDITION", "")
+	t.Setenv("AZURE_VM_RECOVERY_ENABLED", "true")
+	cfg, err = loadConfig(path)
+	if err != nil || !cfg.CombinedEdition || cfg.AzureVM != nil {
+		t.Fatal("production Render must serve both editions without Azure recovery")
+	}
+	t.Setenv("ALLOW_PASSWORD_LOGIN", "true")
+	if _, err := loadConfig(path); err == nil {
+		t.Fatal("combined mode must not enable private password login")
+	}
+}
+
 func TestHostedConfiguration(t *testing.T) {
 	for _, test := range []struct {
 		name, port, addr, passwordLogin, wantAddr, wantError string

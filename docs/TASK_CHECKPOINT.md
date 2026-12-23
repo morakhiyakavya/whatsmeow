@@ -13,6 +13,19 @@ Commit threshold: **3 completed tasks**. Follow the policy in `../AGENTS.md`.
    - Limits: final hosted verification is pending. No customer transaction or message was used for verification. This isolated release excludes the original checkout's unrelated pending work. Pending in this checkout: 1/3.
 
 ## Checkpoints
+### Voroa release branch — combined API
+
+Production Render and the Voroa image serve Direct and Play from the same
+release. The Play handler shares only the API database pool. A runtime-only
+WhatsApp login checks the existing store version and never migrates it.
+The PostgreSQL 17 schema and backend integration suite, configuration tests,
+vet, staticcheck, and a Linux amd64 build passed locally. Live exchange tests
+were skipped. Deployment verification is separate.
+
+Paths include `backend/config.go`, `backend/config_test.go`, `backend/main.go`,
+`backend/play_edition_test.go`, `backend/whatsapp_service.go`, `Dockerfile`,
+`.dockerignore`, and `docs/TASK_CHECKPOINT.md`.
+
 ### Batch 61 — Venweb Play API
 
 Deploy a separate Play API for the first Play release. Its password sessions are

@@ -78,6 +78,21 @@ func TestPlayEditionIntegration(t *testing.T) {
 	playSession := login(playClient, "/api/auth/password", oldPassword, 200)
 	playClient.Token = field(t, playSession, "access_token")
 	privateClient.Token = field(t, login(privateClient, "/api/login", oldPassword, 200), "access_token")
+	combined, err := withPlayRoutes(privateRoutes, db, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := httptest.NewServer(combined)
+	defer shared.Close()
+	playClient.URL, playClient.HTTP = shared.URL+"/play", shared.Client()
+	privateClient.URL, privateClient.HTTP = shared.URL, shared.Client()
+	for _, path := range []string{"/api/auth/password", "/play/api/auth/whatsapp/start", "/play/api/login", "/play/internal/jobs/ipo-refresh"} {
+		recorder := httptest.NewRecorder()
+		combined.ServeHTTP(recorder, httptest.NewRequest("POST", path, nil))
+		if recorder.Code != 404 {
+			t.Fatalf("unexpected route %s: %d", path, recorder.Code)
+		}
+	}
 	for _, server := range []struct {
 		client testClient
 		token  string

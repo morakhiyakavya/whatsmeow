@@ -176,7 +176,14 @@ func run(envPath string, bootstrap bool, setPassword string) error {
 		stopRecovery := app.azureVM.start(ctx)
 		defer stopRecovery()
 	}
-	server := &http.Server{Addr: config.Addr, Handler: app.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	handler := app.routes()
+	if config.CombinedEdition {
+		handler, err = withPlayRoutes(handler, db, config.SentryRelease)
+		if err != nil {
+			return err
+		}
+	}
+	server := &http.Server{Addr: config.Addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	serverErr := make(chan error, 1)
 	listener, err := net.Listen("tcp", config.Addr)
 	if err != nil {
@@ -198,6 +205,21 @@ func run(envPath string, bootstrap bool, setPassword string) error {
 		}
 	}
 	return nil
+}
+
+// Play shares only the restricted API pool. Its handler never receives the private
+// worker, importer, device files, passwordless sign-in routes or login limiter.
+func withPlayRoutes(private http.Handler, db *sql.DB, release string) (http.Handler, error) {
+	play, err := newAPI(db)
+	if err != nil {
+		return nil, err
+	}
+	play.playEdition = true
+	play.release = release
+	mux := http.NewServeMux()
+	mux.Handle("/play/", http.StripPrefix("/play", play.routes()))
+	mux.Handle("/", private)
+	return mux, nil
 }
 
 func (a *api) routes() http.Handler {

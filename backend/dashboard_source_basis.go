@@ -15,7 +15,15 @@ const matchingForecastSnapshot = `CASE WHEN b.snapshot->'ipo'->>'board'=i.board
  AND b.snapshot->'ipo'->>'opens_on' IS NOT DISTINCT FROM i.opens_on::text
  THEN b.snapshot END`
 
+type sourceDetail struct {
+	Reserved string `json:"reserved_shares"`
+	Applied  string `json:"applications,omitempty"`
+	Multiple string `json:"multiple,omitempty"`
+	Coverage string `json:"coverage,omitempty"`
+}
+
 type allotmentPool struct {
+	source           sourceDetail
 	ReservedShares   string `json:"reserved_shares"`
 	MinimumShares    int64  `json:"minimum_allotment_shares"`
 	LotSize          int64  `json:"lot_size"`
@@ -49,9 +57,11 @@ func catalogueAllotmentPools(snapshot json.RawMessage) map[string]allotmentPool 
 			Shares   string `json:"reserved_shares"`
 		} `json:"reservations"`
 		Subscriptions []struct {
-			Category string `json:"category"`
-			Shares   string `json:"offered_shares"`
-			Coverage string `json:"coverage"`
+			Category     string `json:"category"`
+			Shares       string `json:"offered_shares"`
+			Applications string `json:"applications"`
+			Multiple     string `json:"multiple"`
+			Coverage     string `json:"coverage"`
 		} `json:"subscriptions"`
 	}
 	pools := map[string]allotmentPool{}
@@ -111,25 +121,30 @@ func catalogueAllotmentPools(snapshot json.RawMessage) map[string]allotmentPool 
 				offered = row.Shares
 			}
 		}
-		if offered == "" {
-			for _, row := range facts.Subscriptions {
-				if row.Category == sourceCategory && row.Coverage == coverage {
-					offered = row.Shares
-					offeredCoverage = row.Coverage
-					break
-				}
-				if facts.IPO.Board == "Mainboard" && row.Category == sourceCategory && row.Coverage == "NSE only" {
-					offered = row.Shares
-					offeredCoverage = row.Coverage
-				}
+		// A published quota takes precedence. Combine exchange figures only
+		// when the source itself reports combined coverage.
+		var detail sourceDetail
+		var fallback string
+		for _, row := range facts.Subscriptions {
+			if row.Category != sourceCategory || (row.Coverage != coverage && row.Coverage != "NSE only") {
+				continue
 			}
+			detail = sourceDetail{Applied: row.Applications, Multiple: row.Multiple, Coverage: row.Coverage}
+			fallback = row.Shares
+			if row.Coverage == coverage {
+				break
+			}
+		}
+		if offered == "" {
+			offered, offeredCoverage = fallback, detail.Coverage
 		}
 		if !applicationCountPattern.MatchString(offered) || strings.TrimLeft(offered, "0") == "" || bidSizes[category].MinLots <= 0 {
 			continue
 		}
+		detail.Reserved = strings.TrimLeft(offered, "0")
 		sme := facts.IPO.Board == "SME"
 		pools[strings.ToUpper(category)] = allotmentPool{
-			ReservedShares: strings.TrimLeft(offered, "0"), MinimumShares: minimum, LotSize: facts.IPO.Lot,
+			source: detail, ReservedShares: detail.Reserved, MinimumShares: minimum, LotSize: facts.IPO.Lot,
 			MinBidLots: bidSizes[category].MinLots, MaxBidLots: bidSizes[category].MaxLots, sme: sme,
 			transferEligible: (category == "shni" || category == "bhni") && (sme || offeredCoverage != "NSE only"),
 		}

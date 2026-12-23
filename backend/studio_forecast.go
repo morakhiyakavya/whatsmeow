@@ -23,7 +23,7 @@ func (p *livePosition) shareholderAllocation(expected *big.Rat) (*big.Rat, *big.
 		return nil, nil
 	}
 	bid, ok := new(big.Int).SetString(p.ShareholderForecast.SharesPerBid, 10)
-	if !ok || bid.Sign() <= 0 || new(big.Int).Mod(bid, big.NewInt(p.LotSize)).Sign() != 0 {
+	if !ok || bid.Sign() <= 0 || p.ShareholderLots == nil && new(big.Int).Mod(bid, big.NewInt(p.LotSize)).Sign() != 0 {
 		return nil, nil
 	}
 	lot := big.NewRat(p.LotSize, 1)
@@ -54,7 +54,7 @@ func (p *livePosition) buildGuidance() error {
 		}
 		row := formGuidance{R1: b.Subject1Rate, R2: b.Subject2Rate, Expected: b.ExpectedShares}
 		if code == "SHAREHOLDER" {
-			e, _ := p.ShareholderForecast.estimate(p.ShareholderReservedShares)
+			e, _ := p.shareholderEstimate()
 			if allotted, prob := p.shareholderAllocation(e); prob != nil {
 				row.Chance = positionString(prob, 8)
 				row.Allotted = positionString(allotted, 6)

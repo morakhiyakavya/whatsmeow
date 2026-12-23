@@ -128,10 +128,12 @@ func run(envPath string, bootstrap bool, setPassword string) error {
 	if err != nil {
 		return errors.New("could not initialize authentication")
 	}
-	var playSessionsReady bool
+	var editionsReady bool
 	if err = db.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM information_schema.columns
-		WHERE table_schema='ipo_pos' AND table_name='login_sessions' AND column_name='play_session')`).Scan(&playSessionsReady); err != nil || !playSessionsReady {
-		return errors.New("apply database/029_play_sessions.sql before starting the API")
+		WHERE table_schema='ipo_pos' AND table_name='login_sessions' AND column_name='play_session')
+		AND EXISTS (SELECT FROM information_schema.columns WHERE table_schema='ipo_pos'
+		AND table_name='ipo_dashboard_assumption_versions' AND column_name='shareholder_lots')`).Scan(&editionsReady); err != nil || !editionsReady {
+		return errors.New("apply migrations through database/030_shareholder_lots.sql before starting the API")
 	}
 	app.playEdition = config.PlayEdition
 	app.combinedEdition = config.CombinedEdition
@@ -316,6 +318,7 @@ func (a *api) health(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "database_unavailable", "Database is unavailable")
 		return
 	}
+	w.Header().Set("X-Venweb-Studio-Inputs", "1")
 	status := map[string]any{"status": "ok"}
 	if a.combinedEdition {
 		status["play"] = true

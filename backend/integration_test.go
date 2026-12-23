@@ -166,7 +166,7 @@ func TestManualLedgerIntegration(t *testing.T) {
 	client := testClient{t: t, URL: server.URL, HTTP: server.Client()}
 	status, object, healthHeaders := client.request("GET", "/health", nil, "")
 	expectStatus(t, 200, status, object)
-	if field(t, object, "status") != "ok" || healthHeaders.Get("Cache-Control") != "no-store" {
+	if field(t, object, "status") != "ok" || healthHeaders.Get("Cache-Control") != "no-store" || healthHeaders.Get("X-Venweb-Studio-Inputs") != "1" {
 		t.Fatal("health response changed or could be cached")
 	}
 	app.azureVM = newAzureVMRecovery(azureVMFixture())

@@ -13,6 +13,31 @@ Commit threshold: **3 completed tasks**. Follow the policy in `../AGENTS.md`.
    - Limits: final hosted verification is pending. No customer transaction or message was used for verification. This isolated release excludes the original checkout's unrelated pending work. Pending in this checkout: 1/3.
 
 ## Checkpoints
+### Batch 63 — Studio business inputs (23 December 2026 IST)
+
+1. Save an editable shareholder lot choice independently of demand. Keep the
+   historical share count for legacy applications and use current eligible
+   terms for explicit lot choices. Return the matching dashboard, IPO report,
+   pre-trade rates and catalogue observations after a Studio input update.
+   Existing clients retain their versioned response. The health header lets
+   operators check rollout without accessing business records.
+   Paths include `backend/analytics_assumptions.go`, `backend/dashboard.go`,
+   `backend/dashboard_forecast.go`, `backend/dashboard_shareholder.go`,
+   `backend/dashboard_source_basis.go`, `backend/integration_test.go`,
+   `backend/main.go`, `backend/studio.go`, `backend/studio_forecast.go`,
+   `backend/studio_test.go`, `backend/README.md`, `database/030_shareholder_lots.sql`,
+   `database/Setup-Supabase.psql`, `database/Test-Schema.ps1`,
+   `scripts/Setup-LocalDatabase.ps1` and `docs/TASK_CHECKPOINT.md`.
+
+   Local and hosted PostgreSQL fixtures passed, including concurrent edits,
+   unchanged legacy precision and the compact summary contract. All 80 enabled
+   top-level API tests passed. Three live IPO source tests were skipped.
+   The health header passed the affected ledger integration test. Backend vet
+   and the Linux amd64 production build passed. Production migration 030
+   committed and column type, constraint and runtime privileges were verified.
+   The user requested an isolated push and deployment. Earlier work under
+   Pending remains separate. No live transaction or forecast was edited.
+
 ### Batch 62 — Studio access and WhatsApp recovery (23 December 2026 IST)
 
 1. Serve the Studio dashboard and snapshot history for both editions. Preserve

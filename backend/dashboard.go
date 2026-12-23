@@ -46,6 +46,8 @@ type positionBucket struct {
 }
 
 type livePosition struct {
+	ShareholderLots           *int64                       `json:"shareholder_lots,omitempty"`
+	SourceDetails             map[string]sourceDetail      `json:"source_details,omitempty"`
 	LotSize                   int64                        `json:"lot_size"`
 	MaxShareholderLots        int64                        `json:"max_shareholder_lots,omitempty"`
 	Guidance                  map[string]formGuidance      `json:"guidance,omitempty"`
@@ -112,7 +114,7 @@ const livePositionSQL = `WITH buckets AS (
  'expected_applications',jsonb_build_object('RETAIL',trunc(a.retail_expected_applications)::text,'SHNI',trunc(a.shni_expected_applications)::text,
  'BHNI',trunc(a.bhni_expected_applications)::text,'SHAREHOLDER',trunc(a.shareholder_expected_applications)::text),
  'basis_version',b.version,'shareholder_availability',COALESCE(b.shareholder_availability,'unknown'),
- 'shareholder_reserved_shares',` + shareholderQuotaSQL + `,
+ 'shareholder_lots',a.shareholder_lots,'shareholder_reserved_shares',` + shareholderQuotaSQL + `,
  'shareholder_forecast',CASE WHEN a.shareholder_expected_bid_shares IS NOT NULL THEN
  jsonb_build_object('expected_bid_shares',a.shareholder_expected_bid_shares::text,'shares_per_bid',a.shareholder_shares_per_bid::text) END,
  'forecast_snapshot',` + matchingForecastSnapshot + `,
@@ -156,8 +158,8 @@ func (a *api) getLivePosition(w http.ResponseWriter, r *http.Request, user actor
 			return
 		}
 	}
-	var data json.RawMessage
-	if err := a.db.QueryRowContext(r.Context(), livePositionSQL, user.BusinessID, id).Scan(&data); err != nil {
+	result, err := readLivePosition(a.db.QueryRowContext(r.Context(), livePositionSQL, user.BusinessID, id))
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			fail(w, 404, "book_unavailable", "IPO not found")
 		} else {
@@ -165,19 +167,37 @@ func (a *api) getLivePosition(w http.ResponseWriter, r *http.Request, user actor
 		}
 		return
 	}
+	if q.Get("revision") != "" && q.Get("revision") != result.Revision {
+		fail(w, 409, "business_data_changed", "Business data changed; refresh before loading this report")
+		return
+	}
+	if q.Get("include") == "categories" {
+		writeJSON(w, 200, result)
+		return
+	}
+	writeJSON(w, 200, result.livePosition)
+}
+
+// Always include an empty list for pre-trade reports requested with categories.
+type detailedPosition struct {
+	livePosition
+	Categories []positionBucket `json:"categories"`
+}
+
+func readLivePosition(row *sql.Row) (*detailedPosition, error) {
+	var data json.RawMessage
+	if err := row.Scan(&data); err != nil {
+		return nil, err
+	}
 	var result struct {
 		livePosition
 		ForecastSnapshot json.RawMessage `json:"forecast_snapshot"`
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
-		dbFailure(w, err)
-		return
-	}
-	if q.Get("revision") != "" && q.Get("revision") != result.Revision {
-		fail(w, 409, "business_data_changed", "Business data changed; refresh before loading this report")
-		return
+		return nil, err
 	}
 	pools := catalogueAllotmentPools(result.ForecastSnapshot)
+	result.SourceDetails = make(map[string]sourceDetail, len(pools))
 	transfers := transferNIIQuota(pools, result.BidForecasts, result.Applications)
 	result.AllotmentEstimates = make(map[string]allotmentEstimate, len(pools))
 	for code, pool := range pools {
@@ -185,6 +205,9 @@ func (a *api) getLivePosition(w http.ResponseWriter, r *http.Request, user actor
 			continue
 		}
 		result.Basis[code] = pool.basis()
+		if code != "RETAIL_199" {
+			result.SourceDetails[code] = pool.source
+		}
 		if forms := result.Applications.count(code); forms != nil {
 			inputCode := code
 			if code == "RETAIL_199" {
@@ -193,26 +216,18 @@ func (a *api) getLivePosition(w http.ResponseWriter, r *http.Request, user actor
 			result.AllotmentEstimates[code] = estimatePool(pool, *forms, result.BidForecasts[inputCode], transfers[code])
 		}
 	}
-	if estimate, _ := result.ShareholderForecast.estimate(result.ShareholderReservedShares); estimate != nil {
+	if estimate, _ := result.shareholderEstimate(); estimate != nil {
 		result.ShareholderExpectedPerBid = positionString(estimate, 6)
 	}
 	if err := calculateLivePosition(&result.livePosition); err != nil {
-		dbFailure(w, err)
-		return
+		return nil, err
 	}
 	if err := result.buildGuidance(); err != nil {
-		dbFailure(w, err)
-		return
+		return nil, err
 	}
-	if q.Get("include") == "categories" {
-		writeJSON(w, 200, struct {
-			livePosition
-			Categories []positionBucket `json:"categories"`
-		}{result.livePosition, result.Categories})
-		return
-	}
+	categories := result.Categories
 	result.Categories = nil
-	writeJSON(w, 200, result.livePosition)
+	return &detailedPosition{result.livePosition, categories}, nil
 }
 
 func (a *api) listPositionBooks(w http.ResponseWriter, r *http.Request, user actor) {

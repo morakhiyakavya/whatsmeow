@@ -288,7 +288,7 @@ code yourself; the old SQLite login and existing viewer configuration are preser
 ## Venweb Play API
 
 Run a separate API process with `VENWEB_EDITION=play`, its own HTTPS origin and
-the core `DATABASE_URL`. Apply migration `029_play_sessions.sql` before upgrading
+the core `DATABASE_URL`. Apply migrations through `030_shareholder_lots.sql` before upgrading
 the private API and starting the Play API. Use the shared business database for
 existing staff, customers and trades. Leave WhatsApp worker, development signup,
 private APK updates, IPO import jobs and FCM sender settings on the private
@@ -536,13 +536,27 @@ Only Subject 2 cost weights the unrounded amount by that probability. Missing
 lot sizes and non-lot legacy forecasts retain their previous treatment.
 An empty object clears the forecast. Omission preserves it.
 
-Studio sends `shareholder_lots` with `shareholder_forecast` on changes. The server
-checks the selected count against the current lot size, share count, quota and
-bid limit. Counts remain editable after trades. Use `shareholder_max_lots` in IPO
-metadata for published limits. For Mainboard issues without an explicit limit,
+Studio adds `?studio=1` to the assumptions PUT. Supply `shareholder_lots` with
+`shareholder_forecast` when changing the forecast. An empty object with a lot
+count saves the choice without demand. An empty object alone resets both.
+Omitting both preserves them. The insert checks the current lot size, share
+count, quota and bid limit. Lots remain editable after trades. New forecasts
+use the current lot size and the saved count. Invalidated limits or demand below
+the bid suppress guidance until corrected. Rows predating migration 030 keep
+their original share counts. Use `shareholder_max_lots` in IPO metadata for published limits. For Mainboard issues without an explicit limit,
 the fallback uses the catalogue's ₹2,00,000 planning ceiling at the upper price.
 Confirm issue-specific terms before using this default. No limit is inferred for
 SME issues or missing prices.
+
+Studio accepts up to two fractional digits for new GMP and margin percentages
+(four for the stored factor) and preserves unedited legacy precision. The
+response retains the saved version fields. When available, `home` and
+`position` describe a single post-commit snapshot, including an empty
+`categories` list on an IPO without trades. If either is absent, refresh
+normally. A successful write must not be replayed. The report's optional
+`source_details` uses the matching catalogue snapshot, independent of forecast
+inputs. A missing observation is unknown. A successful `/health` includes
+`X-Venweb-Studio-Inputs: 1` when this API supports separate lot choices.
 
 The Studio stamp covers the business revision, directory revision and IST date.
 Read history in descending order of occurrence time and ID. Only the first page

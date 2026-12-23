@@ -37,6 +37,30 @@ func (f *shareholderForecast) normalize() error {
 	return nil
 }
 
+// Re-price an explicit lot choice against current terms. Older versions
+// retain their original share count, including non-lot bids.
+func (f *shareholderForecast) forLots(lots *int64, size, limit int64) *shareholderForecast {
+	if f == nil || lots == nil {
+		return f
+	}
+	if size <= 0 || *lots <= 0 || *lots > limit {
+		return nil
+	}
+	shares := new(big.Int).Mul(big.NewInt(size), big.NewInt(*lots))
+	total, ok := new(big.Int).SetString(f.ExpectedBidShares, 10)
+	if !ok || shares.Cmp(total) > 0 {
+		return nil
+	}
+	return &shareholderForecast{f.ExpectedBidShares, shares.String()}
+}
+
+func (p *livePosition) shareholderEstimate() (*big.Rat, bool) {
+	if p.ShareholderAvailability == "not_offered" {
+		return nil, false
+	}
+	return p.ShareholderForecast.forLots(p.ShareholderLots, p.LotSize, p.MaxShareholderLots).estimate(p.ShareholderReservedShares)
+}
+
 func (f *shareholderForecast) estimate(quota string) (shares *big.Rat, fullBid bool) {
 	if f == nil || quota == "" {
 		return nil, false
@@ -52,7 +76,7 @@ func (f *shareholderForecast) estimate(quota string) (shares *big.Rat, fullBid b
 }
 
 func forecastShareholderBucket(p *livePosition, b *positionBucket, quantity, gmp *big.Rat) error {
-	perBid, fullBid := p.ShareholderForecast.estimate(p.ShareholderReservedShares)
+	perBid, fullBid := p.shareholderEstimate()
 	if perBid == nil {
 		b.Reasons = append(b.Reasons, positionReason{"net_expected_shares", "shareholder_quota_missing"})
 		if b.Subject == "subject_2" {

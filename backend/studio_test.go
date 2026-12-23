@@ -3,16 +3,46 @@ package main
 import (
 	"math/big"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
 
 func checkStudioEdits(t *testing.T, client testClient, base, ipo, customer string, exec func(string, ...any)) {
 	t.Helper()
-	exec(`UPDATE ipo_pos.ipos SET lot_size=100,metadata='{"shareholder_max_lots":10}' WHERE id=$1`, ipo)
+	exec(`UPDATE ipo_pos.ipos SET lot_size=100,board='Mainboard',price_high=200,metadata='{"shareholder_max_lots":10}' WHERE id=$1`, ipo)
 	exec(`INSERT INTO ipo_pos.ipo_reservations(ipo_id,category,reserved_shares,basis,source_url,observed_at)
            VALUES($1,'Shareholder',10000,'shares','https://example.test',now())`, ipo)
+	exec(`INSERT INTO ipo_pos.ipo_subscriptions(ipo_id,category,label,source,coverage,offered_shares,applications,multiple,observed_at)
+           VALUES($1,'retail','Retail','nse','NSE+BSE',12005,30,0.25,now())`, ipo)
 	exec(`SELECT ipo_pos.capture_ipo_dashboard_basis($1)`, ipo)
+	pathInputs := base + "/ipos/" + ipo + "/analytics-assumptions?studio=1"
+	input := map[string]any{"expected_version": 1, "gmp": "50.001", "subject2_pricing_factor": "0.8012", "expected_applications": map[string]any{},
+		"change_reason": "Select lots before demand", "shareholder_lots": 10, "shareholder_forecast": map[string]any{}}
+	code, body, _ := client.request("PUT", pathInputs, input, "")
+	expectStatus(t, 400, code, body)
+	input["gmp"], input["subject2_pricing_factor"] = "50.00", "0.80123"
+	code, body, _ = client.request("PUT", pathInputs, input, "")
+	expectStatus(t, 400, code, body)
+	input["subject2_pricing_factor"] = "0.8"
+	code, body, _ = client.request("PUT", pathInputs, input, "")
+	expectStatus(t, 200, code, body)
+	pos := body["position"].(map[string]any)
+	if pos["shareholder_lots"] != float64(10) || pos["shareholder_forecast"] != nil || pos["guidance"] != nil || len(pos["categories"].([]any)) != 0 {
+		t.Fatal("lots alone produced a price", pos)
+	}
+	src := pos["source_details"].(map[string]any)["RETAIL"].(map[string]any)
+	if src["reserved_shares"] != "12005" || src["applications"] != "30" || src["multiple"] != "0.250000" || src["coverage"] != "NSE+BSE" {
+		t.Fatal("wrong catalogue figures", src)
+	}
+	input["expected_version"], input["shareholder_forecast"] = 2, shareholderForecast{"200000", "1000"}
+	code, body, _ = client.request("PUT", pathInputs, input, "")
+	expectStatus(t, 200, code, body)
+	pos = body["position"].(map[string]any)
+	quoteBefore := pos["guidance"].(map[string]any)["SHAREHOLDER"].(map[string]any)
+	if quoteBefore["r1"] != "2500" || quoteBefore["r2"] != "4000" || quoteBefore["probability"] != "0.50000000" || pos["transaction_count"] != float64(0) {
+		t.Fatal("wrong pre-trade guidance", pos)
+	}
 	at := time.Now().UTC().Format(time.RFC3339)
 	for _, qty := range []string{"-2", "3"} {
 		trade := map[string]string{"ipo_id": ipo, "customer_id": customer, "form_type_code": "SHAREHOLDER", "category": "subject_2",
@@ -23,13 +53,21 @@ func checkStudioEdits(t *testing.T, client testClient, base, ipo, customer strin
 	put := func(version, lots, want int) {
 		data := map[string]any{"expected_version": version, "gmp": "50", "subject2_pricing_factor": "0.8", "expected_applications": map[string]any{},
 			"change_reason": "Studio inputs", "shareholder_lots": lots, "shareholder_forecast": shareholderForecast{"200000", strconv.Itoa(lots * 100)}}
-		code, body, _ := client.request("PUT", base+"/ipos/"+ipo+"/analytics-assumptions", data, "")
+		code, body, _ := client.request("PUT", pathInputs, data, "")
 		expectStatus(t, want, code, body)
+		if want == 200 {
+			home := body["home"].(map[string]any)
+			pos := body["position"].(map[string]any)
+			if home["revision"] != pos["revision"] || body["version"] != pos["assumption_version"] ||
+				pos["shareholder_lots"] != float64(lots) || pos["transaction_count"] != float64(2) || pos["net_recorded_amount"] != "-12.25" {
+				t.Fatal("inconsistent input snapshot", body)
+			}
+		}
 	}
-	put(1, 11, 400)
-	put(1, 10, 200)
-	put(1, 5, 409)
-	put(2, 5, 200)
+	put(3, 11, 400)
+	put(3, 10, 200)
+	put(3, 5, 409)
+	put(4, 5, 200)
 	code, report, _ := client.request("GET", base+"/dashboard/ipos/"+ipo+"?include=categories", nil, "")
 	expectStatus(t, 200, code, report)
 	quote := report["guidance"].(map[string]any)["SHAREHOLDER"].(map[string]any)
@@ -52,8 +90,37 @@ func checkStudioEdits(t *testing.T, client testClient, base, ipo, customer strin
 		t.Fatal("unstable cursor")
 	}
 	exec(`UPDATE ipo_pos.customers SET name='Renamed counterparty' WHERE id=$1`, customer)
-	code, body, _ := client.request("GET", path, nil, "")
+	code, body, _ = client.request("GET", path, nil, "")
 	expectStatus(t, 409, code, body)
+
+	// An old client can still save its six-place values. Edits to other
+	// fields in Studio must carry those values through without rounding.
+	legacy := map[string]any{"expected_version": 5, "gmp": "5.123456", "subject2_pricing_factor": "0.801234",
+		"expected_applications": map[string]any{}, "change_reason": "Legacy precision"}
+	code, body, _ = client.request("PUT", base+"/ipos/"+ipo+"/analytics-assumptions", legacy, "")
+	expectStatus(t, 200, code, body)
+	if body["position"] != nil || body["shareholder_lots"] != float64(5) {
+		t.Fatal(body)
+	}
+	legacy["expected_version"] = 6
+	legacy["shareholder_lots"], legacy["shareholder_forecast"] = 5, map[string]any{}
+	var wg sync.WaitGroup
+	var statuses [2]int
+	for i := range statuses {
+		wg.Go(func() {
+			statuses[i], _, _ = client.request("PUT", pathInputs, legacy, "")
+		})
+	}
+	wg.Wait()
+	if statuses != [2]int{200, 409} && statuses != [2]int{409, 200} {
+		t.Fatal("concurrent edits", statuses)
+	}
+	code, body, _ = client.request("GET", base+"/ipos/"+ipo+"/analytics-assumptions", nil, "")
+	expectStatus(t, 200, code, body)
+	if body["gmp"] != "5.123456" || body["subject2_pricing_factor"] != "0.801234" ||
+		body["shareholder_forecast"] != nil || body["shareholder_lots"] != float64(5) || body["version"] != float64(7) {
+		t.Fatal(body)
+	}
 }
 
 func TestStudioShareholderLots(t *testing.T) {
@@ -114,5 +181,25 @@ func checkStudioRead(t *testing.T, client testClient, base, ipo string) {
 	expectStatus(t, 200, code, body)
 	if len(body["items"].([]any)) != 0 {
 		t.Fatal(body)
+	}
+}
+
+func TestStudioCatalogueLotChanges(t *testing.T) {
+	p := livePosition{LotSize: 150, MaxShareholderLots: 10, ShareholderLots: new(int64(4)), GMP: new("-5"), Factor: "0.8",
+		ShareholderReservedShares: "10000", ShareholderForecast: &shareholderForecast{"1000", "400"}}
+	if err := p.buildGuidance(); err != nil {
+		t.Fatal(err)
+	}
+	g := p.Guidance["SHAREHOLDER"]
+	if *g.Expected != "600.000000" || *g.R1 != "-3000" || *g.R2 != "-2400" || p.ShareholderForecast.SharesPerBid != "400" {
+		t.Fatal(g)
+	}
+	p.MaxShareholderLots = 3
+	if err := p.buildGuidance(); err != nil || len(p.Guidance) > 0 {
+		t.Fatal("ineligible lot selection must not quote", err)
+	}
+	p.ShareholderLots = nil
+	if err := p.buildGuidance(); err != nil || *p.Guidance["SHAREHOLDER"].Expected != "400.000000" {
+		t.Fatal("legacy forecast changed", err)
 	}
 }

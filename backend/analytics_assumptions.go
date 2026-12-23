@@ -129,7 +129,7 @@ const assumptionJSON = `jsonb_build_object('business_id',v.business_id,'ipo_id',
  'SHNI',trunc(v.shni_expected_applications)::text,'BHNI',trunc(v.bhni_expected_applications)::text,
  'SHAREHOLDER',trunc(v.shareholder_expected_applications)::text),'recorded_at',v.recorded_at,
  'changed_by_user_id',v.changed_by_user_id,'change_reason',v.change_reason,'calculation_basis',v.calculation_basis,'additional_cost',v.additional_cost::text,
- 'bid_forecasts',v.bid_forecasts,
+ 'bid_forecasts',v.bid_forecasts,'shareholder_lots',v.shareholder_lots,
  'shareholder_forecast',CASE WHEN v.shareholder_expected_bid_shares IS NOT NULL THEN
  jsonb_build_object('expected_bid_shares',v.shareholder_expected_bid_shares::text,'shares_per_bid',v.shareholder_shares_per_bid::text) END)`
 
@@ -149,7 +149,7 @@ func (a *api) getAnalyticsAssumptions(w http.ResponseWriter, r *http.Request, us
 	}
 	var data, snapshot json.RawMessage
 	var board, price, shareholderQuota string
-	var lot int64
+	var lot, limit int64
 	err := a.db.QueryRowContext(r.Context(), `SELECT coalesce((SELECT `+assumptionJSON+`
  FROM ipo_pos.ipo_dashboard_assumption_versions v WHERE business_id=$1 AND ipo_id=i.id
  ORDER BY version DESC LIMIT 1),jsonb_build_object('business_id',$1::uuid,'ipo_id',i.id,
@@ -159,9 +159,9 @@ func (a *api) getAnalyticsAssumptions(w http.ResponseWriter, r *http.Request, us
  'shareholder_forecast',null,'bid_forecasts','{}'::jsonb)) || jsonb_build_object(
  'source_basis',to_jsonb(b),'catalogue_last_seen_at',i.last_seen_at,'issue_size_shares',i.issue_size_shares::text),
  COALESCE(`+matchingForecastSnapshot+`,'{}'::jsonb),COALESCE(i.board,''),COALESCE(i.price_high::text,''),COALESCE(i.lot_size,0),
- COALESCE(`+shareholderQuotaSQL+`,'')
+ COALESCE(`+shareholderQuotaSQL+`,''),`+shareholderLimitSQL+`
  FROM ipo_pos.ipos i LEFT JOIN LATERAL (SELECT * FROM ipo_pos.ipo_dashboard_basis_versions
- WHERE ipo_id=i.id ORDER BY version DESC LIMIT 1) b ON true WHERE i.id=$2`, user.BusinessID, id).Scan(&data, &snapshot, &board, &price, &lot, &shareholderQuota)
+ WHERE ipo_id=i.id ORDER BY version DESC LIMIT 1) b ON true WHERE i.id=$2`, user.BusinessID, id).Scan(&data, &snapshot, &board, &price, &lot, &shareholderQuota, &limit)
 	if err != nil {
 		dbFailure(w, err)
 		return
@@ -190,7 +190,14 @@ func (a *api) getAnalyticsAssumptions(w http.ResponseWriter, r *http.Request, us
 		dbFailure(w, err)
 		return
 	}
-	if estimate, _ := forecast.estimate(shareholderQuota); estimate != nil {
+	var lots *int64
+	if value := result["shareholder_lots"]; value != nil {
+		if err := json.Unmarshal(value, &lots); err != nil {
+			dbFailure(w, err)
+			return
+		}
+	}
+	if estimate, _ := forecast.forLots(lots, lot, limit).estimate(shareholderQuota); estimate != nil {
 		result["shareholder_expected_shares_per_bid"], _ = json.Marshal(positionString(estimate, 6))
 	}
 	writeJSON(w, 200, result)
@@ -201,11 +208,12 @@ func (a *api) putAnalyticsAssumptions(w http.ResponseWriter, r *http.Request, us
 	if !ok {
 		return
 	}
+	studio := r.URL.Query().Get("studio") == "1"
 	var input assumptionInput
 	if !decode(w, r, &input) {
 		return
 	}
-	if input.ShareholderLots != nil && (*input.ShareholderLots <= 0 || input.Shareholder == nil || input.Shareholder.SharesPerBid == "") {
+	if input.ShareholderLots != nil && (*input.ShareholderLots <= 0 || input.Shareholder == nil || !studio && input.Shareholder.SharesPerBid == "") {
 		fail(w, 400, "invalid_assumptions", "Supply positive shareholder lots with the forecast")
 		return
 	}
@@ -225,26 +233,40 @@ func (a *api) putAnalyticsAssumptions(w http.ResponseWriter, r *http.Request, us
 	}
 	var expectedBidShares, sharesPerBid *string
 	if input.Shareholder != nil && input.Shareholder.ExpectedBidShares != "" {
+		if studio && input.ShareholderLots == nil {
+			fail(w, 400, "invalid_shareholder_lots", "Supply the selected number of lots with the forecast")
+			return
+		}
 		expectedBidShares, sharesPerBid = &input.Shareholder.ExpectedBidShares, &input.Shareholder.SharesPerBid
 	}
 	err := a.db.QueryRowContext(r.Context(), `INSERT INTO ipo_pos.ipo_dashboard_assumption_versions AS v
  (business_id,ipo_id,version,gmp,subject2_pricing_factor,retail_expected_applications,
  shni_expected_applications,bhni_expected_applications,shareholder_expected_applications,
- changed_by_user_id,change_reason,calculation_basis,additional_cost,shareholder_expected_bid_shares,shareholder_shares_per_bid,bid_forecasts)
+ changed_by_user_id,change_reason,calculation_basis,additional_cost,shareholder_expected_bid_shares,shareholder_shares_per_bid,bid_forecasts,shareholder_lots)
  SELECT $1,i.id,$3,$4,$5,$6,$7,$8,$9,$10,$11,
  COALESCE($12::jsonb,previous.calculation_basis,'{}'::jsonb),
  COALESCE($13::numeric,previous.additional_cost,0),
  CASE WHEN $14::boolean THEN $15::numeric ELSE previous.shareholder_expected_bid_shares END,
  CASE WHEN $14::boolean THEN $16::numeric ELSE previous.shareholder_shares_per_bid END,
- COALESCE($17::jsonb,previous.bid_forecasts,'{}'::jsonb)
- FROM ipo_pos.ipos i LEFT JOIN LATERAL (SELECT calculation_basis,additional_cost,shareholder_expected_bid_shares,shareholder_shares_per_bid,bid_forecasts
+ COALESCE($17::jsonb,previous.bid_forecasts,'{}'::jsonb),
+ CASE WHEN $14::boolean THEN $18::bigint ELSE previous.shareholder_lots END
+ FROM ipo_pos.ipos i LEFT JOIN LATERAL (SELECT version,gmp,subject2_pricing_factor,shareholder_lots,calculation_basis,additional_cost,shareholder_expected_bid_shares,shareholder_shares_per_bid,bid_forecasts
  FROM ipo_pos.ipo_dashboard_assumption_versions WHERE business_id=$1 AND ipo_id=i.id ORDER BY version DESC LIMIT 1) previous ON true
- WHERE i.id=$2 AND ($15::numeric IS NULL OR `+shareholderQuotaSQL+` IS NOT NULL)
- AND ($18::bigint IS NULL OR ($18 BETWEEN 1 AND `+shareholderLimitSQL+` AND $18::numeric*i.lot_size=$16::numeric))
+ WHERE i.id=$2 AND (($15::numeric IS NULL AND $18::bigint IS NULL) OR `+shareholderQuotaSQL+` IS NOT NULL)
+ AND ($18::bigint IS NULL OR (i.lot_size>0 AND $18 BETWEEN 1 AND `+shareholderLimitSQL+`
+ AND ($16::numeric IS NULL OR $18::numeric*i.lot_size=$16::numeric)))
+ -- Studio edits GMP and margin percent to hundredths. Preserve unchanged legacy precision.
+ AND (NOT $19::boolean OR COALESCE(previous.version,0)<>$3::integer-1 OR (
+   ($4::numeric IS NULL OR $4::numeric=round($4::numeric,2) OR $4::numeric=previous.gmp)
+   AND ($5::numeric=round($5::numeric,4) OR $5::numeric=previous.subject2_pricing_factor)))
  RETURNING `+assumptionJSON, user.BusinessID, id, *input.ExpectedVersion+1, input.GMP,
 		input.Factor, input.Applications.Retail, input.Applications.SHNI, input.Applications.BHNI, input.Applications.Shareholder, user.UserID,
-		input.Reason, basis, input.AdditionalCost, input.Shareholder != nil, expectedBidShares, sharesPerBid, bidInputs, input.ShareholderLots).Scan(&data)
+		input.Reason, basis, input.AdditionalCost, input.Shareholder != nil, expectedBidShares, sharesPerBid, bidInputs, input.ShareholderLots, studio).Scan(&data)
 	if err != nil {
+		if studio && errors.Is(err, sql.ErrNoRows) && (input.GMP != nil && fractionalDigits(*input.GMP) > 2 || fractionalDigits(*input.Factor) > 4) {
+			fail(w, 400, "invalid_assumptions", "Use up to two decimal places for GMP and margin percent and check the latest lot terms")
+			return
+		}
 		if input.ShareholderLots != nil && errors.Is(err, sql.ErrNoRows) {
 			fail(w, 400, "invalid_shareholder_lots", "Check the current lot size, reservation and bid limit")
 			return
@@ -261,7 +283,16 @@ func (a *api) putAnalyticsAssumptions(w http.ResponseWriter, r *http.Request, us
 		dbFailure(w, err)
 		return
 	}
+	if studio {
+		writeJSON(w, 200, a.studioAfterInputs(r, user, id, data))
+		return
+	}
 	writeJSON(w, 200, data)
+}
+
+func fractionalDigits(s string) int {
+	_, fraction, _ := strings.Cut(s, ".")
+	return len(fraction)
 }
 
 func (a *api) analyticsAssumptionHistory(w http.ResponseWriter, r *http.Request, user actor) {

@@ -7,7 +7,11 @@ func forecastPositionBucket(p *livePosition, b *positionBucket, quantity, gmp *b
 	if b.Subject == "subject_2" {
 		b.PremiumCost = nil
 	}
-	if b.Form == "SHAREHOLDER" && p.ShareholderForecast != nil {
+	if b.Form == "SHAREHOLDER" && (p.ShareholderForecast != nil || p.ShareholderLots != nil) {
+		if p.ShareholderForecast == nil {
+			recordForecastUnavailable(b, "forecast_missing")
+			return nil
+		}
 		return forecastShareholderBucket(p, b, quantity, gmp)
 	}
 	if estimate, ok := p.AllotmentEstimates[b.Form]; ok {

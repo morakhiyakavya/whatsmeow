@@ -227,3 +227,27 @@ func (a *api) studioAfterWrite(r *http.Request, user actor, data json.RawMessage
 	}
 	return response
 }
+
+// The write has already committed. If either read fails, the client can
+// refresh normally without resubmitting the saved assumption version.
+func (a *api) studioAfterInputs(r *http.Request, user actor, ipo string, data json.RawMessage) any {
+	tx, s, err := a.studioRead(r, user)
+	if err != nil {
+		return data
+	}
+	defer tx.Rollback()
+	position, err := readLivePosition(tx.QueryRowContext(r.Context(), livePositionSQL, s.Business, ipo))
+	if err != nil {
+		return data
+	}
+	home, err := studioTotals(r, tx, s)
+	if err != nil {
+		return data
+	}
+	var response map[string]any
+	if json.Unmarshal(data, &response) != nil {
+		return data
+	}
+	response["home"], response["position"] = home, position
+	return response
+}

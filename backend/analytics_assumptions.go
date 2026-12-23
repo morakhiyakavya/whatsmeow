@@ -21,6 +21,7 @@ type applicationForecasts struct {
 }
 
 type assumptionInput struct {
+	ShareholderLots *int64                      `json:"shareholder_lots"`
 	ExpectedVersion *int                        `json:"expected_version"`
 	GMP             *string                     `json:"gmp"`
 	Factor          *string                     `json:"subject2_pricing_factor"`
@@ -204,6 +205,10 @@ func (a *api) putAnalyticsAssumptions(w http.ResponseWriter, r *http.Request, us
 	if !decode(w, r, &input) {
 		return
 	}
+	if input.ShareholderLots != nil && (*input.ShareholderLots <= 0 || input.Shareholder == nil || input.Shareholder.SharesPerBid == "") {
+		fail(w, 400, "invalid_assumptions", "Supply positive shareholder lots with the forecast")
+		return
+	}
 	if err := input.normalize(); err != nil {
 		fail(w, 400, "invalid_assumptions", err.Error())
 		return
@@ -235,10 +240,15 @@ func (a *api) putAnalyticsAssumptions(w http.ResponseWriter, r *http.Request, us
  FROM ipo_pos.ipos i LEFT JOIN LATERAL (SELECT calculation_basis,additional_cost,shareholder_expected_bid_shares,shareholder_shares_per_bid,bid_forecasts
  FROM ipo_pos.ipo_dashboard_assumption_versions WHERE business_id=$1 AND ipo_id=i.id ORDER BY version DESC LIMIT 1) previous ON true
  WHERE i.id=$2 AND ($15::numeric IS NULL OR `+shareholderQuotaSQL+` IS NOT NULL)
+ AND ($18::bigint IS NULL OR ($18 BETWEEN 1 AND `+shareholderLimitSQL+` AND $18::numeric*i.lot_size=$16::numeric))
  RETURNING `+assumptionJSON, user.BusinessID, id, *input.ExpectedVersion+1, input.GMP,
 		input.Factor, input.Applications.Retail, input.Applications.SHNI, input.Applications.BHNI, input.Applications.Shareholder, user.UserID,
-		input.Reason, basis, input.AdditionalCost, input.Shareholder != nil, expectedBidShares, sharesPerBid, bidInputs).Scan(&data)
+		input.Reason, basis, input.AdditionalCost, input.Shareholder != nil, expectedBidShares, sharesPerBid, bidInputs, input.ShareholderLots).Scan(&data)
 	if err != nil {
+		if input.ShareholderLots != nil && errors.Is(err, sql.ErrNoRows) {
+			fail(w, 400, "invalid_shareholder_lots", "Check the current lot size, reservation and bid limit")
+			return
+		}
 		if expectedBidShares != nil && errors.Is(err, sql.ErrNoRows) {
 			fail(w, 400, "shareholder_quota_missing", "A published shareholder share quota is needed to save this forecast")
 			return

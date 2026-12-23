@@ -61,7 +61,7 @@ func (a *api) retryConfirmation(w http.ResponseWriter, r *http.Request, user act
 	writeJSON(w, 200, json.RawMessage(data))
 }
 
-const receiptBodySQL = `CASE WHEN t.version=1 THEN '' ELSE 'Trade updated: ' END ||
+const receiptBodySQL = `CASE WHEN t.status='cancelled' THEN 'Trade deleted: ' WHEN t.version=1 THEN '' ELSE 'Trade updated: ' END ||
         format('%s %s%s %s %s %s %s%s',
             upper(replace(replace(i.name,E'\n',' '),E'\r',' ')),
             CASE WHEN t.form_type_code='SHARES' THEN ''
@@ -99,7 +99,7 @@ func queueConfirmation(w http.ResponseWriter, r *http.Request, tx *sql.Tx, user 
         SELECT t.business_id,t.id,t.version,$3,$4,$5,c.phone_number,
         `+receiptBodySQL+`
         FROM ipo_pos.transactions t JOIN ipo_pos.customers c ON c.business_id=t.business_id AND c.id=t.customer_id
-        JOIN ipo_pos.ipos i ON i.id=t.ipo_id WHERE t.business_id=$1 AND t.id=$2 AND c.phone_number IS NOT NULL`,
+        JOIN ipo_pos.ipos i ON i.id=t.ipo_id WHERE t.business_id=$1 AND t.id=$2 AND c.phone_number IS NOT NULL AND c.archived_at IS NULL`,
 		user.BusinessID, id, account, user.UserID, jid.String)
 	if err != nil {
 		dbFailure(w, err)

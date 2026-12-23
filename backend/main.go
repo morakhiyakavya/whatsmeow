@@ -242,6 +242,8 @@ func (a *api) routes() http.Handler {
 	mux.HandleFunc("GET /api/businesses/{businessID}/contacts", a.protect(businessRead, a.lookupContact))
 	mux.HandleFunc("GET /api/businesses/{businessID}/contacts/sync", a.protect(businessRead, a.syncContactDirectory))
 	mux.HandleFunc("GET /api/businesses/{businessID}/data/sync", a.protect(businessRead, a.syncBusinessData))
+	mux.HandleFunc("GET /api/businesses/{businessID}/studio", a.protect(businessRead, a.studioHome))
+	mux.HandleFunc("GET /api/businesses/{businessID}/studio/history", a.protect(businessRead, a.studioHistory))
 	mux.HandleFunc("DELETE /api/businesses/{businessID}/contacts", a.protect(businessMember, a.removeContactName))
 	mux.HandleFunc("GET /api/businesses/{businessID}/ipos", a.protect(businessRead, a.listIPOs))
 	mux.HandleFunc("GET /api/businesses/{businessID}/ipos/import-status", a.protect(businessRead, a.ipoImportStatus))

@@ -16,7 +16,7 @@ approval. The sender's own number always uses self-chat approval. First-time
 linking and older Android clients use the existing flow below.
 
 Set this on the API process that owns the sender's WhatsApp connection. With the
-edge router, `/api/auth/whatsapp/*` goes to Azure. Treat access to the sender's
+edge router, `/api/auth/whatsapp/*` uses the WhatsApp worker. Treat access to the sender's
 WhatsApp chats as sensitive because its sent messages contain active codes.
 
 Android opts in with `POST /api/auth/whatsapp/start?recovery=code`, using the same
@@ -87,7 +87,11 @@ are rejected. Never put secrets in URLs, logs, analytics or crash reports.
    plain message, and press Send. Do not send it to a support agent, colleague,
    customer, bot or group. Quoted, forwarded, edited, history-sync and messages
    from other linked devices cannot approve recovery. Both phone and backend
-   WhatsApp connection must be online; an existing connection alone grants nothing.
+   WhatsApp connection must be online. A connection alone grants nothing.
+   If a live approval arrives after WhatsApp authentication but before setup
+   completes, the worker holds its digest, send time and device identity in
+   memory. It checks the binding on connection, discards pending approvals on
+   disconnect and enforces the original expiry. Offline messages cannot approve.
 
    An unlinked eligible account continues normal Linked devices pairing and
    receives `next_step:"link_whatsapp"` with its current `state`, `method`, `code`

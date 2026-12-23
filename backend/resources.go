@@ -136,10 +136,16 @@ func (a *api) listCustomers(w http.ResponseWriter, r *http.Request, user actor) 
 	if !ok {
 		return
 	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q != "" && !validText(q, 256) {
+		fail(w, 400, "invalid_search", "Enter a shorter name or phone number")
+		return
+	}
 	at, id := p.args()
 	rows, err := a.db.QueryContext(r.Context(), `SELECT to_jsonb(c),c.created_at,c.id FROM ipo_pos.customers c
         WHERE business_id=$1 AND archived_at IS NULL AND ($2::timestamptz IS NULL OR (created_at,id)<($2,$3::uuid))
-        ORDER BY created_at DESC,id DESC LIMIT $4`, user.BusinessID, at, id, p.Limit+1)
+        AND ($5='' OR strpos(lower(name),lower($5))>0 OR strpos(phone_number,$5)>0)
+        ORDER BY created_at DESC,id DESC LIMIT $4`, user.BusinessID, at, id, p.Limit+1, q)
 	if err != nil {
 		dbFailure(w, err)
 		return

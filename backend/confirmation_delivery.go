@@ -76,7 +76,8 @@ func deliverConfirmation(ctx context.Context, conn *sql.Conn, user actor, accoun
 	switch {
 	case creator != user.UserID || sender != jid:
 		code = "sender_changed"
-	case status == "cancelled":
+	// A cancellation has its own immutable version. Suppress every earlier receipt.
+	case status == "cancelled" && version != receiptVersion:
 		terminal, code = "cancelled", "transaction_cancelled"
 	case version != receiptVersion:
 		code = "transaction_changed"

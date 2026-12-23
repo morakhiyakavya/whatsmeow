@@ -174,6 +174,49 @@ func TestPlayEditionIntegration(t *testing.T) {
 	if result["whatsapp_draft"] != nil {
 		t.Fatal("a stale receipt was offered after revision")
 	}
+	route := base + "/transactions?studio=1&side=sell"
+	trade["quantity"] = "-2.501"
+	status, result, _ = playClient.request("POST", route, trade, "studio-trade")
+	expectStatus(t, 400, status, result)
+	trade["quantity"] = "-2.50"
+	status, result, _ = playClient.request("POST", route, trade, "studio-trade")
+	expectStatus(t, 201, status, result)
+	studioID := field(t, result["transaction"].(map[string]any), "id")
+	checkPage := func(count int) {
+		t.Helper()
+		home := result["home"].(map[string]any)
+		history := result["history"].(map[string]any)
+		if history["stamp"] != home["stamp"] || history["count"] != float64(count) || len(home["desk"].(map[string]any)["favourites"].([]any)) == 0 {
+			t.Fatal(result)
+		}
+		if count > 0 {
+			row := history["items"].([]any)[0].(map[string]any)
+			if row["mine"] != true || row["customer_id"] != trade["customer_id"] || row["occurred_at"] == nil || row["total"] != "-375.00" {
+				t.Fatal(row)
+			}
+		}
+	}
+	checkPage(1)
+	status, result, _ = playClient.request("POST", route, trade, "studio-trade")
+	expectStatus(t, 200, status, result)
+	checkPage(1)
+	trade["quantity"], trade["expected_version"] = "2", 1
+	status, result, _ = playClient.request("PUT", base+"/transactions/"+studioID+"?studio=1&side=sell", trade, "")
+	expectStatus(t, 200, status, result)
+	checkPage(0)
+	cancel := map[string]any{"expected_version": 2, "share_receipt": true, "expected_recipient": "+919000003911"}
+	status, result, _ = playClient.request("POST", base+"/transactions/"+studioID+"/cancel?studio=1&side=sell", cancel, "")
+	expectStatus(t, 409, status, result)
+	cancel["expected_recipient"] = "+919000003912"
+	status, result, _ = playClient.request("POST", base+"/transactions/"+studioID+"/cancel?studio=1&side=sell", cancel, "")
+	expectStatus(t, 200, status, result)
+	checkPage(0)
+	checkDraft(result["transaction"].(map[string]any), "Trade deleted: PLAY FIXTURE RETAIL ALLOTTED 2 FROM 150 MA BUY.")
+	status, result, _ = playClient.request("GET", base+"/customers?q=3912", nil, "")
+	expectStatus(t, 200, status, result)
+	if len(result["items"].([]any)) != 1 {
+		t.Fatal(result)
+	}
 	var queued int
 	if err := owner.QueryRow("SELECT count(*) FROM ipo_pos.transaction_confirmations WHERE business_id=$1", business).Scan(&queued); err != nil || queued != 0 {
 		t.Fatalf("Play saved a worker job: count=%d, error=%v", queued, err)

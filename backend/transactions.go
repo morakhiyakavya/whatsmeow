@@ -14,6 +14,7 @@ import (
 )
 
 type transactionFields struct {
+	ExpectedPhone  *string   `json:"expected_recipient,omitempty"`
 	IPOID          string    `json:"ipo_id"`
 	CustomerID     string    `json:"customer_id"`
 	OccurredAt     time.Time `json:"occurred_at"`
@@ -92,6 +93,22 @@ func (f *transactionFields) validate(w http.ResponseWriter) bool {
 	return true
 }
 
+// Older API clients retain their existing six-place contract.
+func (f transactionFields) studioPrecision(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Query().Get("studio") != "1" {
+		return true
+	}
+	for _, value := range []*string{&f.Quantity, &f.Rate, f.CEPE} {
+		if value != nil {
+			if _, fraction, _ := strings.Cut(*value, "."); len(fraction) > 2 {
+				fail(w, 400, "invalid_precision", "Use at most two decimal places")
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // SQL numeric -> JSON strings preserves decimal precision in Go/web/mobile.
 const transactionJSON = `to_jsonb(t) || jsonb_build_object('quantity',t.quantity::text,'rate',t.rate::text,'total_amount',t.total_amount::text,'ce_pe_value',t.ce_pe_value::text)`
 
@@ -102,7 +119,7 @@ func (a *api) createTransaction(w http.ResponseWriter, r *http.Request, user act
 		return
 	}
 	var input transactionCreate
-	if !decode(w, r, &input) || !input.validate(w) {
+	if !decode(w, r, &input) || !input.validate(w) || !input.studioPrecision(w, r) {
 		return
 	}
 	if !a.validateTransactionDelivery(w, input.WhatsAppAccountID, input.ConversationID, input.ShareReceipt) {
@@ -167,28 +184,7 @@ func (a *api) createTransaction(w http.ResponseWriter, r *http.Request, user act
 			return
 		}
 	}
-	if input.WhatsAppAccountID != nil {
-		if status == 201 {
-			if !queueConfirmation(w, r, tx, user, createdID, *input.WhatsAppAccountID) {
-				return
-			}
-		}
-		if err = confirmationResponse(r, tx, user, createdID, 1, &data); err != nil {
-			dbFailure(w, err)
-			return
-		}
-	}
-	if input.ShareReceipt {
-		if err = receiptDraftResponse(r, tx, user, createdID, 1, &data); err != nil {
-			dbFailure(w, err)
-			return
-		}
-	}
-	if err = tx.Commit(); err != nil {
-		dbFailure(w, err)
-		return
-	}
-	writeJSON(w, status, data)
+	a.finishTransaction(w, r, tx, user, createdID, 1, status, status == 200, input.WhatsAppAccountID, input.ShareReceipt, input.ExpectedPhone, data)
 }
 
 func transactionID(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -214,7 +210,7 @@ func (a *api) editTransaction(w http.ResponseWriter, r *http.Request, user actor
 		return
 	}
 	var input transactionEdit
-	if !decode(w, r, &input) || !input.validate(w) {
+	if !decode(w, r, &input) || !input.validate(w) || !input.studioPrecision(w, r) {
 		return
 	}
 	if input.ExpectedVersion < 1 || input.ExpectedVersion >= 2147483647 {
@@ -248,30 +244,11 @@ func (a *api) editTransaction(w http.ResponseWriter, r *http.Request, user actor
         salesperson_user_id=$12,conversation_id=CASE WHEN $16 THEN t.conversation_id ELSE $13 END,changed_by_user_id=$14,automation_run_id=NULL,
         version=version+1,change_reason=$15 WHERE business_id=$1 AND id=$2 AND version=$3
         AND created_by_user_id=$14 AND status='confirmed' RETURNING `+transactionJSON,
-		user.BusinessID, id, input.ExpectedVersion, input.IPOID, input.CustomerID, input.OccurredAt, input.FormType, input.Category, input.CEPE, input.Quantity, input.Rate, input.StaffID, input.ConversationID, user.UserID, input.Reason, a.playEdition).Scan(&data)
+		user.BusinessID, id, input.ExpectedVersion, input.IPOID, input.CustomerID, input.OccurredAt, input.FormType, input.Category, input.CEPE, input.Quantity, input.Rate, input.StaffID, input.ConversationID, user.UserID, input.Reason, a.playEdition || r.URL.Query().Get("studio") == "1").Scan(&data)
 	if !checkUpdate(w, r, tx, user, id, "edit", err) {
 		return
 	}
-	if input.WhatsAppAccountID != nil {
-		if !queueConfirmation(w, r, tx, user, id, strings.ToLower(*input.WhatsAppAccountID)) {
-			return
-		}
-		if err = confirmationResponse(r, tx, user, id, input.ExpectedVersion+1, &data); err != nil {
-			dbFailure(w, err)
-			return
-		}
-	}
-	if input.ShareReceipt {
-		if err = receiptDraftResponse(r, tx, user, id, input.ExpectedVersion+1, &data); err != nil {
-			dbFailure(w, err)
-			return
-		}
-	}
-	if err = tx.Commit(); err != nil {
-		dbFailure(w, err)
-		return
-	}
-	writeJSON(w, 200, data)
+	a.finishTransaction(w, r, tx, user, id, input.ExpectedVersion+1, 200, false, input.WhatsAppAccountID, input.ShareReceipt, input.ExpectedPhone, data)
 }
 
 func (a *api) cancelTransaction(w http.ResponseWriter, r *http.Request, user actor) {
@@ -280,8 +257,11 @@ func (a *api) cancelTransaction(w http.ResponseWriter, r *http.Request, user act
 		return
 	}
 	var input struct {
-		ExpectedVersion int    `json:"expected_version"`
-		Reason          string `json:"change_reason"`
+		ExpectedPhone     *string `json:"expected_recipient,omitempty"`
+		ExpectedVersion   int     `json:"expected_version"`
+		Reason            string  `json:"change_reason"`
+		WhatsAppAccountID *string `json:"whatsapp_account_id,omitempty"`
+		ShareReceipt      bool    `json:"share_receipt,omitempty"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -298,14 +278,82 @@ func (a *api) cancelTransaction(w http.ResponseWriter, r *http.Request, user act
 		fail(w, 400, "invalid_reason", "change_reason must contain at most 2048 bytes")
 		return
 	}
+	if !a.validateTransactionDelivery(w, input.WhatsAppAccountID, nil, input.ShareReceipt) {
+		return
+	}
+	if !optionalUUID(input.WhatsAppAccountID) {
+		fail(w, 400, "invalid_sender", "Supply a valid whatsapp_account_id")
+		return
+	}
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	defer tx.Rollback()
 	var data json.RawMessage
-	err := a.db.QueryRowContext(r.Context(), `UPDATE ipo_pos.transactions AS t SET status='cancelled',version=version+1,
+	err = tx.QueryRowContext(r.Context(), `UPDATE ipo_pos.transactions AS t SET status='cancelled',version=version+1,
         changed_by_user_id=$4,automation_run_id=NULL,change_reason=$5
         WHERE business_id=$1 AND id=$2 AND version=$3 AND created_by_user_id=$4 AND status='confirmed'
         RETURNING `+transactionJSON, user.BusinessID, id, input.ExpectedVersion, user.UserID, input.Reason).Scan(&data)
-	if checkUpdate(w, r, a.db, user, id, "delete", err) {
-		writeJSON(w, 200, data)
+	if !checkUpdate(w, r, tx, user, id, "delete", err) {
+		return
 	}
+	a.finishTransaction(w, r, tx, user, id, input.ExpectedVersion+1, 200, false, input.WhatsAppAccountID, input.ShareReceipt, input.ExpectedPhone, data)
+}
+
+// Persist the exact version and its delivery intent together. A create replay
+// can read its original receipt, but must never queue a second one.
+func (a *api) finishTransaction(w http.ResponseWriter, r *http.Request, tx *sql.Tx, user actor, id string,
+	version, status int, replay bool, sender *string, share bool, expectedPhone *string, data json.RawMessage) {
+	if sender != nil {
+		if !replay && !queueConfirmation(w, r, tx, user, id, strings.ToLower(*sender)) {
+			return
+		}
+		if err := confirmationResponse(r, tx, user, id, version, &data); err != nil {
+			dbFailure(w, err)
+			return
+		}
+	}
+	if share {
+		if err := receiptDraftResponse(r, tx, user, id, version, expectedPhone, &data); err != nil {
+			dbFailure(w, err)
+			return
+		}
+	}
+	// Compare against the exact destination captured by the outbox or Play draft.
+	// A changed directory entry must never redirect a previously reviewed message.
+	if expectedPhone != nil && (sender != nil || share) && !replay {
+		var receipt struct {
+			Draft struct {
+				Phone string `json:"phone_number"`
+			} `json:"whatsapp_draft"`
+			Confirmation struct {
+				Phone string `json:"recipient_phone_number"`
+			} `json:"whatsapp_confirmation"`
+		}
+		if err := json.Unmarshal(data, &receipt); err != nil {
+			dbFailure(w, err)
+			return
+		}
+		actual := receipt.Confirmation.Phone
+		if share {
+			actual = receipt.Draft.Phone
+		}
+		if actual == "" || actual != *expectedPhone {
+			fail(w, 409, "recipient_changed", "Check the latest phone number before sending")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		dbFailure(w, err)
+		return
+	}
+	if r.URL.Query().Get("studio") == "1" {
+		writeJSON(w, status, a.studioAfterWrite(r, user, data))
+		return
+	}
+	writeJSON(w, status, data)
 }
 
 func checkUpdate(w http.ResponseWriter, r *http.Request, db interface {

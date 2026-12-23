@@ -160,6 +160,15 @@ func testRecovery(t *testing.T, owner, db *sql.DB, app *api, public testClient, 
 	restartedClient.URL, restartedClient.HTTP = restarted.URL, restarted.Client()
 	code, obj, _ = restartedClient.request("POST", "/api/auth/whatsapp/exchange", map[string]string{"attempt_token": attempt}, "")
 	expectStatus(t, 401, code, obj)
+	approve := func(event *events.Message) error {
+		hash, valid := recoveryMessageHash(fake.device, event)
+		if !valid {
+			return nil
+		}
+		jid := fake.device.GetJID()
+		return s.approveRecovery(ctx, actor{UserID: user, BusinessID: business}, account, jid.String(),
+			recoveryApproval{hash, event.Info.Timestamp, jid})
+	}
 	// Wrong-device and stale messages cannot approve the challenge.
 	for _, mutate := range []func(*events.Message){
 		func(e *events.Message) { e.Info.IsFromMe = false },
@@ -169,7 +178,7 @@ func testRecovery(t *testing.T, owner, db *sql.DB, app *api, public testClient, 
 	} {
 		e := recoveryEvent(fake.device, message)
 		mutate(e)
-		if err := s.approveRecovery(ctx, fake.device, actor{UserID: user, BusinessID: business}, account, fake.device.GetJID().String(), e); err != nil {
+		if err := approve(e); err != nil {
 			t.Fatal(err)
 		}
 		if field(t, status(attempt), "state") != "pending" {
@@ -177,7 +186,12 @@ func testRecovery(t *testing.T, owner, db *sql.DB, app *api, public testClient, 
 		}
 	}
 	reset()
+	// A live self-message can arrive after authentication but before Connected.
+	fake.handler(&events.Disconnected{})
+	awaitConnection(t, s, business, account, "reconnecting")
+	fake.authenticated.Store(true)
 	fake.handler(recoveryEvent(fake.device, message))
+	fake.handler(&events.Connected{})
 	deadline := time.Now().Add(5 * time.Second)
 	for field(t, status(attempt), "state") != "verified" {
 		if time.Now().After(deadline) {
@@ -202,7 +216,7 @@ func testRecovery(t *testing.T, owner, db *sql.DB, app *api, public testClient, 
 	// Expired approvals and replay of a previous message cannot verify a new attempt.
 	expired, expiredMessage := start("+919000002001")
 	expiredHash, _ := secretHash(expired)
-	if err := s.approveRecovery(ctx, fake.device, actor{UserID: user, BusinessID: business}, account, fake.device.GetJID().String(), recoveryEvent(fake.device, expiredMessage)); err != nil {
+	if err := approve(recoveryEvent(fake.device, expiredMessage)); err != nil {
 		t.Fatal(err)
 	}
 	if field(t, status(expired), "state") != "verified" {
@@ -234,7 +248,7 @@ func testRecovery(t *testing.T, owner, db *sql.DB, app *api, public testClient, 
 		t.Fatal("unverified recovery removed push registration")
 	}
 	for _, msg := range []string{firstMessage, secondMessage} {
-		if err := s.approveRecovery(ctx, fake.device, actor{UserID: user, BusinessID: business}, account, fake.device.GetJID().String(), recoveryEvent(fake.device, msg)); err != nil {
+		if err := approve(recoveryEvent(fake.device, msg)); err != nil {
 			t.Fatal(err)
 		}
 	}

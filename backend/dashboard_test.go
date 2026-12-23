@@ -543,7 +543,7 @@ func testLivePositionAPI(t *testing.T, owner *sql.DB, admin, cashier, other test
 		t.Fatal("empty/cancelled book is not explicit", body)
 	}
 	encoded, err := json.Marshal(body)
-	if err != nil || !strings.Contains(string(encoded), `"calculation_version":4`) {
+	if err != nil || !strings.Contains(string(encoded), `"calculation_version":5`) {
 		t.Fatal("calculation provenance missing")
 	}
 }

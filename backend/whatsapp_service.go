@@ -25,6 +25,8 @@ import (
 
 type pairingClient interface {
 	confirmationSender
+	IsConnected() bool
+	IsLoggedIn() bool
 	ConnectContext(context.Context) error
 	Disconnect()
 	AddEventHandler(whatsmeow.EventHandler) uint32
@@ -345,11 +347,12 @@ func (s *whatsAppService) run(user actor, id string, c *accountConnection, resto
 	lifecycle := make(chan any, 16)
 	client.AddEventHandler(func(evt any) {
 		if message, ok := evt.(*events.Message); ok {
-			if _, approval := recoveryMessageHash(device, message); !approval {
+			hash, approval := recoveryMessageHash(device, message)
+			if !approval || !client.IsLoggedIn() || !client.IsConnected() {
 				return
 			}
 			select {
-			case lifecycle <- message:
+			case lifecycle <- recoveryApproval{hash, message.Info.Timestamp, device.GetJID()}:
 			case <-ctx.Done():
 			}
 			return
@@ -386,6 +389,14 @@ func (s *whatsAppService) run(user actor, id string, c *accountConnection, resto
 		timer = time.NewTimer(3 * time.Minute)
 		defer timer.Stop()
 		expiry = timer.C
+	}
+	// Whatsmeow authenticates before its asynchronous setup emits Connected.
+	// Hold only live self-chat digests until this binding has been revalidated.
+	var early []recoveryApproval
+	approve := func(proof recoveryApproval) error {
+		eventCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		return s.approveRecovery(eventCtx, user, id, saved.String, proof)
 	}
 	phoneRequested := false
 	deliveries := time.NewTicker(30 * time.Second)
@@ -555,14 +566,16 @@ func (s *whatsAppService) run(user actor, id string, c *accountConnection, resto
 						return "storage_unavailable"
 					}
 				}
-			case *events.Message:
-				if saved.Valid && c.state().State == "connected" {
-					eventCtx, stop := context.WithTimeout(ctx, 5*time.Second)
-					err = s.approveRecovery(eventCtx, device, user, id, saved.String, evt)
-					stop()
-					if err != nil {
-						return "storage_unavailable"
+			case recoveryApproval:
+				if !saved.Valid || saved.String != evt.jid.String() {
+					continue
+				}
+				if c.state().State != "connected" {
+					if len(early) < cap(lifecycle) {
+						early = append(early, evt)
 					}
+				} else if approve(evt) != nil {
+					return "storage_unavailable"
 				}
 			case *events.Picture:
 				if saved.Valid && c.state().State == "connected" {
@@ -601,9 +614,16 @@ func (s *whatsAppService) run(user actor, id string, c *accountConnection, resto
 				if _, connected := evt.(*events.Connected); connected {
 					expiry = nil
 					c.update("connected", "", time.Time{})
+					for _, proof := range early {
+						if approve(proof) != nil {
+							return "storage_unavailable"
+						}
+					}
+					early = nil
 					signalWork(c.deliveries)
 				}
 			case *events.ManualLoginReconnect:
+				early = nil
 				client.Disconnect()
 				reconnect := startOperation(ctx, "whatsapp.connect", "whatsapp.reconnect")
 				reconnect.SetTag("worker.key", performanceKey(strings.ToLower(user.BusinessID+"/"+id)))
@@ -613,6 +633,7 @@ func (s *whatsAppService) run(user actor, id string, c *accountConnection, resto
 					return "connection_failed"
 				}
 			case *events.Disconnected:
+				early = nil
 				c.update("reconnecting", "", time.Time{})
 			case *events.LoggedOut:
 				if s.clearBinding(ctx, user, id, saved.String) != nil {

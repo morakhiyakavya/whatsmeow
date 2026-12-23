@@ -13,6 +13,36 @@ Commit threshold: **3 completed tasks**. Follow the policy in `../AGENTS.md`.
    - Limits: final hosted verification is pending. No customer transaction or message was used for verification. This isolated release excludes the original checkout's unrelated pending work. Pending in this checkout: 1/3.
 
 ## Checkpoints
+### Batch 62 — Studio access and WhatsApp recovery (23 December 2026 IST)
+
+1. Serve the Studio dashboard and snapshot history for both editions. Preserve
+   revision checks, editable shareholder lots and exact inputs until rounding.
+   Files include `backend/main.go`, `backend/studio.go`, `backend/studio_forecast.go`,
+   `backend/studio_test.go`, `backend/business_sync_test.go`, `backend/dashboard.go`,
+   `backend/dashboard_forecast.go`, `backend/dashboard_shareholder.go`,
+   `backend/dashboard_test.go` and `backend/analytics_assumptions.go`.
+2. Support Studio trade writes, recipient checks and cancellation notices, keeping
+   old clients on their existing response contract. Files include
+   `backend/transactions.go`, `backend/resources.go`, `backend/confirmation_delivery.go`,
+   `backend/confirmation_delivery_test.go`, `backend/confirmations.go`,
+   `backend/receipt_drafts.go`, `backend/play_edition_test.go` and `backend/README.md`.
+3. Retain live primary-phone recovery approvals arriving during authenticated
+   worker startup. Drop buffered approvals on disconnect and check binding,
+   generation, time and one-use status before completion. Files include
+   `backend/recovery.go`, `backend/recovery_test.go`, `backend/whatsapp_service.go`,
+   `backend/whatsapp_service_test.go`, `docs/ANDROID_ACCOUNT_RECOVERY.md`
+   and `docs/TASK_CHECKPOINT.md`.
+
+Disposable PostgreSQL schema assertions and 79 top-level backend tests passed.
+The three optional live IPO source checks stayed off. Go vet, import formatting,
+static analysis and diff checks passed. No live account was used in tests.
+The upstream sync at `927295d` changed the module graph before publication.
+Aligned `backend/go.mod`, `backend/go.sum`, `examples/login/go.mod` and
+`examples/login/go.sum` to the synced root versions. The schema and backend
+checks passed again on the synced branch. Library and viewer tests and vet
+passed. The original checkout's unrelated work and the earlier enrichment
+follow-up remain separate. No migration required.
+
 ### Voroa release branch — fallback and imports
 
 Added a non-owner worker role grant script, per-feature routing, shared

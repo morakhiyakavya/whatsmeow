@@ -60,6 +60,10 @@ func forecastShareholderBucket(p *livePosition, b *positionBucket, quantity, gmp
 		}
 		return nil
 	}
+	if allotted, probability := p.shareholderAllocation(perBid); probability != nil {
+		return applyPositionForecast(p, b, quantity, gmp, allotted, probability)
+	}
+	// Keep the previous conservative treatment for legacy, non-lot bids.
 	b.ExpectedShares = positionString(new(big.Rat).Mul(quantity, perBid), 6)
 	b.Shares = b.ExpectedShares
 	if gmp != nil {

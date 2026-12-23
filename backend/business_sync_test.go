@@ -99,6 +99,7 @@ func TestBusinessDataSyncIntegration(t *testing.T) {
 		return v
 	}
 	original := rev()
+	checkStudioRead(t, client, base, ipo)
 	code, body, _ = client.request("POST", base+"/transactions", input, "business-sync-key")
 	expectStatus(t, 200, code, body)
 	if rev() != original {
@@ -210,6 +211,7 @@ func TestBusinessDataSyncIntegration(t *testing.T) {
 	if len(body["items"].([]any)) != 1 {
 		t.Fatal("committed change skipped")
 	}
+	checkStudioEdits(t, client, base, ipo, customer, exec)
 	exec(`UPDATE ipo_pos.business_memberships SET disabled_at=now() WHERE business_id=$1 AND user_id=$2`, business, user)
 	if _, err = deliverContactPush(context.Background(), owner, pushSenderFunc(func(context.Context, string, map[string]string) pushOutcome {
 		t.Fatal("revoked device received financial hint")

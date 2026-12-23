@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,16 +21,17 @@ import (
 )
 
 type fakePairingClient struct {
-	device      *store.Device
-	handler     whatsmeow.EventHandler
-	qr          chan whatsmeow.QRChannelItem
-	phone       chan string
-	sender      confirmationSender
-	numberCheck func(context.Context, []string) ([]types.IsOnWhatsAppResponse, error)
-	userInfo    func(context.Context, []types.JID) (map[types.JID]types.UserInfo, error)
-	userDevices func(context.Context, []types.JID) ([]types.JID, error)
-	pictureInfo func(context.Context, types.JID, *whatsmeow.GetProfilePictureParams) (*types.ProfilePictureInfo, error)
-	connect     func(context.Context) error
+	authenticated atomic.Bool
+	device        *store.Device
+	handler       whatsmeow.EventHandler
+	qr            chan whatsmeow.QRChannelItem
+	phone         chan string
+	sender        confirmationSender
+	numberCheck   func(context.Context, []string) ([]types.IsOnWhatsAppResponse, error)
+	userInfo      func(context.Context, []types.JID) (map[types.JID]types.UserInfo, error)
+	userDevices   func(context.Context, []types.JID) ([]types.JID, error)
+	pictureInfo   func(context.Context, types.JID, *whatsmeow.GetProfilePictureParams) (*types.ProfilePictureInfo, error)
+	connect       func(context.Context) error
 }
 
 func (f *fakePairingClient) GetUserDevices(ctx context.Context, jids []types.JID) ([]types.JID, error) {
@@ -60,9 +62,22 @@ func (f *fakePairingClient) IsOnWhatsApp(ctx context.Context, phones []string) (
 	return nil, errors.New("unexpected number check in pairing-only fixture")
 }
 
-func (f *fakePairingClient) AddEventHandler(h whatsmeow.EventHandler) uint32 { f.handler = h; return 1 }
-func (f *fakePairingClient) Disconnect()                                     {}
-func (f *fakePairingClient) Logout(ctx context.Context) error                { return f.device.Delete(ctx) }
+func (f *fakePairingClient) IsLoggedIn() bool  { return f.authenticated.Load() }
+func (f *fakePairingClient) IsConnected() bool { return f.authenticated.Load() }
+func (f *fakePairingClient) AddEventHandler(h whatsmeow.EventHandler) uint32 {
+	f.handler = func(evt any) {
+		switch evt.(type) {
+		case *events.Connected:
+			f.authenticated.Store(true)
+		case *events.Disconnected, *events.LoggedOut:
+			f.authenticated.Store(false)
+		}
+		h(evt)
+	}
+	return 1
+}
+func (f *fakePairingClient) Disconnect()                      { f.authenticated.Store(false) }
+func (f *fakePairingClient) Logout(ctx context.Context) error { return f.device.Delete(ctx) }
 func (f *fakePairingClient) GenerateMessageID() types.MessageID {
 	if f.sender != nil {
 		return f.sender.GenerateMessageID()

@@ -56,14 +56,16 @@ func recordForecastUnavailable(b *positionBucket, reason string) {
 
 func applyPositionForecast(p *livePosition, b *positionBucket, quantity, gmp, sharesIfAllotted, chance *big.Rat) error {
 	expected := new(big.Rat).Mul(sharesIfAllotted, chance)
-	b.ExpectedShares = positionString(new(big.Rat).Mul(quantity, expected), 6)
+	b.exactShares = new(big.Rat).Mul(quantity, expected)
+	b.ExpectedShares = positionString(b.exactShares, 6)
 	b.Shares = b.ExpectedShares
 	if b.Subject == "subject_2" {
 		amount, err := positionNumber(b.AgreedAmount)
 		if err != nil {
 			return err
 		}
-		b.PremiumCost = positionString(new(big.Rat).Mul(amount, chance), 2)
+		b.exactCost = new(big.Rat).Mul(amount, chance)
+		b.PremiumCost = positionString(b.exactCost, 2)
 	}
 	if gmp != nil {
 		b.Subject1Rate = positionString(new(big.Rat).Mul(expected, gmp), 0)

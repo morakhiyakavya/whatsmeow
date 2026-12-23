@@ -4,8 +4,10 @@ import (
 	"context"
 	"log"
 	"strings"
+	"time"
 
 	"go.mau.fi/whatsmeow/store"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
 
@@ -41,13 +43,19 @@ func recoveryMessageHash(device *store.Device, event *events.Message) ([]byte, b
 	return secretHash(token)
 }
 
-func (s *whatsAppService) approveRecovery(ctx context.Context, device *store.Device, user actor, account, binding string, event *events.Message) (resultErr error) {
+// Only the digest and its original authenticated context cross the worker queue.
+type recoveryApproval struct {
+	hash   []byte
+	sentAt time.Time
+	jid    types.JID
+}
+
+func (s *whatsAppService) approveRecovery(ctx context.Context, user actor, account, binding string, proof recoveryApproval) (resultErr error) {
 	span := startOperation(ctx, "whatsapp.lifecycle", "whatsapp.recovery")
 	span.SetTag("worker.key", performanceKey(user.BusinessID+"/"+account))
 	defer func() { finishOperation(span, resultErr) }()
 	ctx = span.Context()
-	hash, ok := recoveryMessageHash(device, event)
-	if !ok {
+	if proof.jid.String() != binding {
 		return nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -66,14 +74,21 @@ func (s *whatsAppService) approveRecovery(ctx context.Context, device *store.Dev
 	if err = lockSessionLink(ctx, tx, user.UserID, user.BusinessID, account, generation); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE ipo_pos.login_attempts a SET state='verified'
+	updated, err := tx.ExecContext(ctx, `UPDATE ipo_pos.login_attempts a SET state='verified'
 		WHERE recovery_hash=$1 AND user_id=$2 AND business_id=$3 AND whatsapp_account_id=$4
 		AND auth_generation=$5 AND phone_number=$6 AND state='pending' AND consumed_at IS NULL AND otp_failures IS NULL
 		AND expires_at>clock_timestamp() AND $7::timestamptz>=date_trunc('second',created_at)
-		AND $7::timestamptz<=clock_timestamp()+interval '5 seconds'`, hash, user.UserID, user.BusinessID,
-		account, generation, "+"+device.GetJID().User, event.Info.Timestamp)
+		AND $7::timestamptz<=clock_timestamp()+interval '5 seconds'`, proof.hash, user.UserID, user.BusinessID,
+		account, generation, "+"+proof.jid.User, proof.sentAt)
 	if err != nil {
 		return err
+	}
+	if n, err := updated.RowsAffected(); err == nil {
+		if n == 0 {
+			span.SetTag("recovery.result", "no_match")
+		} else {
+			span.SetTag("recovery.result", "matched")
+		}
 	}
 	return tx.Commit()
 }

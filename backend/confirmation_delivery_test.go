@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -247,6 +248,44 @@ func testConfirmationDelivery(t *testing.T, dsn string, db *sql.DB, cashier test
 		}
 	})
 
+	t.Run("Delete queues a single cancellation and supersedes the pending original", func(t *testing.T) {
+		id := queue("studio-cancellation")
+		path := base + "/transactions/" + id + "/cancel?studio=1"
+		cancel := map[string]any{"expected_version": 1, "whatsapp_account_id": "00000000-0000-0000-0000-000000000001"}
+		code, result, _ := cashier.request("POST", path, cancel, "")
+		expectStatus(t, 403, code, result)
+		cancel["whatsapp_account_id"] = account
+		cancel["expected_recipient"] = "+919000001011"
+		code, result, _ = cashier.request("POST", path, cancel, "")
+		expectStatus(t, 409, code, result)
+		cancel["expected_recipient"] = "+919000001010"
+		code, result, _ = cashier.request("POST", path, cancel, "")
+		expectStatus(t, 200, code, result)
+		saved := result["transaction"].(map[string]any)
+		receipt := saved["whatsapp_confirmation"].(map[string]any)
+		if saved["status"] != "cancelled" || receipt["transaction_version"] != float64(2) || receipt["status"] != "pending" || !strings.HasPrefix(field(t, receipt, "body"), "Trade deleted: FIXTURE IPO ") {
+			t.Fatal(saved)
+		}
+		code, result, _ = cashier.request("POST", path, cancel, "")
+		expectStatus(t, 409, code, result)
+		sender.fail = false
+		for range 2 {
+			if worked, err := deliverConfirmation(ctx, conn, user, account, jidText, sender); !worked || err != nil {
+				t.Fatal("delivery", err)
+			}
+		}
+		if sender.calls != 6 || sender.phone != "919000001010" || sender.body != receipt["body"] {
+			t.Fatal("wrong cancellation or duplicate")
+		}
+		sender.fail = true
+		for version, want := range map[string]string{"1": "cancelled", "2": "sent"} {
+			code, result, _ = cashier.request("GET", base+"/transactions/"+id+"/confirmation?version="+version, nil, "")
+			expectStatus(t, 200, code, result)
+			if result["status"] != want {
+				t.Fatal(result)
+			}
+		}
+	})
 	for _, kind := range []string{"cancelled", "edited", "recipient", "sender"} {
 		queuedID := queue("blocked-" + kind)
 		currentJID := jidText
@@ -318,7 +357,7 @@ func testConfirmationDelivery(t *testing.T, dsn string, db *sql.DB, cashier test
 	sender.mu.Lock()
 	calls = sender.calls
 	sender.mu.Unlock()
-	if calls != 5 {
+	if calls != 6 {
 		t.Fatal("a rejected or interrupted confirmation was sent")
 	}
 	cleanup := open()

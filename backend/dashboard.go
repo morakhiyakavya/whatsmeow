@@ -16,13 +16,14 @@ type positionReason struct {
 }
 
 type positionMeasures struct {
-	ExpectedShares  *string          `json:"net_expected_shares"`
-	ConfirmedShares *string          `json:"net_confirmed_shares"`
-	Shares          *string          `json:"net_shares"`
-	PremiumCost     *string          `json:"net_premium_cost"`
-	BreakEven       *string          `json:"break_even_premium"`
-	ProfitLoss      *string          `json:"estimated_profit_loss"`
-	Reasons         []positionReason `json:"reasons"`
+	exactShares, exactCost *big.Rat
+	ExpectedShares         *string          `json:"net_expected_shares"`
+	ConfirmedShares        *string          `json:"net_confirmed_shares"`
+	Shares                 *string          `json:"net_shares"`
+	PremiumCost            *string          `json:"net_premium_cost"`
+	BreakEven              *string          `json:"break_even_premium"`
+	ProfitLoss             *string          `json:"estimated_profit_loss"`
+	Reasons                []positionReason `json:"reasons"`
 }
 
 type positionBucket struct {
@@ -45,6 +46,9 @@ type positionBucket struct {
 }
 
 type livePosition struct {
+	LotSize                   int64                        `json:"lot_size"`
+	MaxShareholderLots        int64                        `json:"max_shareholder_lots,omitempty"`
+	Guidance                  map[string]formGuidance      `json:"guidance,omitempty"`
 	BusinessID                string                       `json:"business_id"`
 	IPOID                     string                       `json:"ipo_id"`
 	Code                      string                       `json:"code"`
@@ -99,6 +103,7 @@ const livePositionSQL = `WITH buckets AS (
  GROUP BY form_type_code,category
 ) SELECT jsonb_build_object('business_id',$1::uuid,'ipo_id',i.id,'code',i.code,'name',i.name,'board',i.board,
  'currency',(SELECT currency_code FROM ipo_pos.businesses WHERE id=$1),'calculated_at',statement_timestamp(),
+ 'lot_size',coalesce(i.lot_size,0),'max_shareholder_lots',` + shareholderLimitSQL + `,
  'revision',COALESCE((SELECT revision FROM ipo_pos.business_data_revisions WHERE business_id=$1),0)::text,
  'gmp',a.gmp::text,'assumption_version',COALESCE(a.version,0),'assumptions_recorded_at',a.recorded_at,
  'calculation_basis',COALESCE(a.calculation_basis,'{}'::jsonb),'subject2_pricing_factor',COALESCE(a.subject2_pricing_factor,0.8)::text,
@@ -195,6 +200,10 @@ func (a *api) getLivePosition(w http.ResponseWriter, r *http.Request, user actor
 		dbFailure(w, err)
 		return
 	}
+	if err := result.buildGuidance(); err != nil {
+		dbFailure(w, err)
+		return
+	}
 	if q.Get("include") == "categories" {
 		writeJSON(w, 200, struct {
 			livePosition
@@ -261,6 +270,12 @@ func valuePosition(m *positionMeasures, gmp *big.Rat) error {
 	if err != nil {
 		return err
 	}
+	if m.exactShares != nil {
+		shares = m.exactShares
+	}
+	if m.exactCost != nil {
+		cost = m.exactCost
+	}
 	if shares.Sign() != 0 {
 		m.BreakEven = positionString(new(big.Rat).Quo(cost, shares), 6)
 	} else {
@@ -275,7 +290,7 @@ func valuePosition(m *positionMeasures, gmp *big.Rat) error {
 }
 
 func calculateLivePosition(p *livePosition) error {
-	p.ViewKind, p.CalculationVersion = "live", 4
+	p.ViewKind, p.CalculationVersion = "live", 5
 	p.Count = 0
 	p.positionMeasures = positionMeasures{Reasons: []positionReason{}}
 	p.Date = p.CalculatedAt.In(time.FixedZone("IST", 19800)).Format("2006-01-02")
@@ -359,6 +374,9 @@ func calculateLivePosition(p *livePosition) error {
 			if err != nil {
 				return err
 			}
+			if b.exactShares != nil {
+				n = b.exactShares
+			}
 			expectedShares.Add(expectedShares, n)
 		}
 		if b.ConfirmedShares != nil {
@@ -373,6 +391,9 @@ func calculateLivePosition(p *livePosition) error {
 			if err != nil {
 				return err
 			}
+			if b.exactShares != nil {
+				n = b.exactShares
+			}
 			shares.Add(shares, n)
 		}
 		if b.PremiumCost == nil {
@@ -381,6 +402,9 @@ func calculateLivePosition(p *livePosition) error {
 			n, err := positionNumber(*b.PremiumCost)
 			if err != nil {
 				return err
+			}
+			if b.exactCost != nil {
+				n = b.exactCost
 			}
 			cost.Add(cost, n)
 		}
@@ -423,6 +447,7 @@ func calculateLivePosition(p *livePosition) error {
 	} else {
 		p.Reasons = append(p.Reasons, positionReason{"net_premium_cost", "application_or_contract_cost_unavailable"})
 	}
+	p.exactShares, p.exactCost = shares, cost
 	if err = valuePosition(&p.positionMeasures, gmp); err != nil {
 		return err
 	}

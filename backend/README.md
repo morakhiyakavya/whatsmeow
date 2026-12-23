@@ -400,6 +400,8 @@ IDs from `/api/me`. Supplying another business ID never confers access.
 | GET, PUT | `/ipos/{ipoID}/analytics-assumptions` | Business GMP, expected application counts and Subject 2 factor; admin writes, member reads |
 | GET | `/ipos/{ipoID}/analytics-assumptions/history` | Immutable business/IPO revisions, paginated with before_version |
 | GET | `/dashboard/ipos/{ipoID}` | Revision-checked live book totals; optional include=categories; configured application forecasts, direct shares and premium-only CE/PE costs |
+| GET | `/studio` | IST turnover and counts, recent customers and selectable or traded IPOs. Send the previous stamp as `since` to skip unchanged rows. |
+| GET | `/studio/history` | Confirmed trades with customer names for one required `stamp`. Supports `limit`, `cursor`, `side=buy\|sell`, `today=1`, `ipo`, `form`, `subject` and literal `search`. |
 | GET | `/dashboard/ipos` | Retained business books, including archived/all-cancelled books; limit 1–100, next_after_id/after_id |
 | GET | `/form-types` | Supported form catalogue |
 | GET, POST | `/whatsapp-accounts` | List/register business-owned WhatsApp accounts |
@@ -527,8 +529,32 @@ Business admins enter expected total shares bid at close
 and planned shares per form in `shareholder_forecast`. The estimate per form
 is the bid size multiplied by the quota divided by expected total shares bid,
 capped at the full bid. It is available without subscription data or trades.
-The share fill does not supply a Subject 2 win probability for an oversubscribed
-forecast. An empty object clears the share forecast. Omission preserves it.
+For bids in whole lots with known terms, calculation version 5 uses the smaller
+of one and expected shares divided by lot size as the probability of success.
+Shares on success equal the larger of one lot and the expected shares per form.
+Only Subject 2 cost weights the unrounded amount by that probability. Missing
+lot sizes and non-lot legacy forecasts retain their previous treatment.
+An empty object clears the forecast. Omission preserves it.
+
+Studio sends `shareholder_lots` with `shareholder_forecast` on changes. The server
+checks the selected count against the current lot size, share count, quota and
+bid limit. Counts remain editable after trades. Use `shareholder_max_lots` in IPO
+metadata for published limits. For Mainboard issues without an explicit limit,
+the fallback uses the catalogue's ₹2,00,000 planning ceiling at the upper price.
+Confirm issue-specific terms before using this default. No limit is inferred for
+SME issues or missing prices.
+
+The Studio stamp covers the business revision, directory revision and IST date.
+Read history in descending order of occurrence time and ID. Only the first page
+includes a count. On HTTP 409, refresh the home snapshot and restart pagination.
+Use the numeric `revision` from the same snapshot for live IPO reports.
+
+Studio appends `?studio=1` to create, edit and cancel requests. Quantity, rate and
+option value allow up to two fractional digits. Edits preserve the conversation
+link. A successful response includes the committed `transaction` and, when
+available, `home` and the first 50 rows of `history` from one post-commit snapshot.
+If the snapshot is absent, refresh the dashboard without resubmitting the trade.
+`GET /customers?q=...` searches active customers by name or phone.
 
 Legacy Shareholder `bid_amount_crore` mode uses shares bid per application and matching
 reserved/expected bid amounts in crore, not application counts. The result is a
@@ -1025,6 +1051,12 @@ For an edit, omitting `whatsapp_account_id` sends no update. Including it in the
 body applies the same sender and recipient checks and saves a separate confirmation
 with the new revision. The message starts with `Trade updated:` and describes the
 saved values. An invalid sender or missing customer phone rejects the entire edit.
+Cancellation supports the same edition-specific receipt fields. Direct accepts
+`whatsapp_account_id` and queues a deletion notice with the cancelled version.
+Play accepts `share_receipt` and returns a draft for user-confirmed sending.
+Studio includes `expected_recipient` on message requests. A mismatch rolls back
+a new write with HTTP 409. Omitting both delivery options cancels silently.
+
 The POST and PUT responses include `whatsapp_confirmation` when requested.
 GET `/api/businesses/{businessID}/transactions/{id}/confirmation` reads the original
 confirmation. Use `?version=<revision>` for a specific edit. A missing confirmation
@@ -1040,7 +1072,7 @@ worker through PostgreSQL `LISTEN`/`NOTIFY`; it drains pending receipts serially
 without a timer between messages and sends with a 20-second timeout. Its
 existing account lock prevents competing workers from using the same session.
 It rechecks current ownership/membership/binding, customer phone and transaction version;
-cancellation blocks the send, and changed recipients, senders or transaction versions fail
+cancellation blocks all prior receipts. Changed recipients, senders or versions fail
 the pending receipt. New transaction confirmations can queue while the account is offline.
 An active worker configuration (`WHATSAPP_DATABASE_URL`) is needed to deliver them.
 Startup/reconnection wakes pending work, and a 30-second sweep recovers missed

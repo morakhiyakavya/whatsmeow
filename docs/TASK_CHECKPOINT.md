@@ -24,6 +24,9 @@ Live readiness, account access and real exchange responses are verified separate
 The initial Railpack build compiled the backend but its runtime could not find
 the executable. The follow-up copies the binary and CA from the build layer
 explicitly and verifies them before packaging.
+The generated Railpack shell command also wrapped the linker flags in nested
+single quotes. Double quotes keep the output argument inside the build
+command. The service now follows the same main branch as both Render hosts.
 
 Paths include `database/worker_grants.sql`, `backend/ipo_import_test.go`,
 `backend/main.go`, `railpack.json`, `.github/workflows/backend-deploy.yml`,

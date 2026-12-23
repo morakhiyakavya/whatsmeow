@@ -21,6 +21,9 @@ Retired the Azure deployment job. Night uses its own Render on-commit deploy.
 PostgreSQL integration tests exercised the worker grants and the existing
 session boundaries. The routing tests and both Wrangler dry runs passed.
 Live readiness, account access and real exchange responses are verified separately.
+The initial Railpack build compiled the backend but its runtime could not find
+the executable. The follow-up copies the binary and CA from the build layer
+explicitly and verifies them before packaging.
 
 Paths include `database/worker_grants.sql`, `backend/ipo_import_test.go`,
 `backend/main.go`, `railpack.json`, `.github/workflows/backend-deploy.yml`,

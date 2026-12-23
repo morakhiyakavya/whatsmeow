@@ -4,12 +4,13 @@
     "build": {
       "commands": [
         { "src": ".", "dest": "." },
-        "CGO_ENABLED=0 go -C backend build -mod=readonly -tags netgo,timetzdata -trimpath -ldflags='-s -w' -o ../out ."
+        "CGO_ENABLED=0 go -C backend build -mod=readonly -tags netgo,timetzdata -trimpath -ldflags='-s -w' -o /app/venweb-api .",
+        "test -x /app/venweb-api && test -s /app/database/supabase-ca.crt"
       ]
     }
   },
   "deploy": {
-    "inputs": ["...", { "local": true, "include": ["database/supabase-ca.crt"] }],
-    "startCommand": "./out"
+    "inputs": [{ "step": "build", "include": ["/app/venweb-api", "/app/database/supabase-ca.crt"] }],
+    "startCommand": "/app/venweb-api"
   }
 }

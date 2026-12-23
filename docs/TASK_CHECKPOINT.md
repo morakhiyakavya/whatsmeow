@@ -13,6 +13,21 @@ Commit threshold: **3 completed tasks**. Follow the policy in `../AGENTS.md`.
    - Limits: final hosted verification is pending. No customer transaction or message was used for verification. This isolated release excludes the original checkout's unrelated pending work. Pending in this checkout: 1/3.
 
 ## Checkpoints
+### Batch 64 — Studio dashboard listing window (23 December 2026 IST)
+
+1. Include active IPOs through the calendar day after listing in India.
+   Return Home visibility separately so historical trades stay searchable
+   and turnover keeps its full scope. Preserve the catalogue selection rules.
+   Both public routes can advertise this change in the health response.
+   - Verification: disposable PostgreSQL schema and full backend suite passed,
+     including traded and untraded boundary cases. The subsequent health
+     header passed its focused integration check. Go vet, Linux amd64 build,
+     diff review and the Android dashboard and history test passed.
+   - Paths: `backend/resources.go`, `backend/studio.go`, `backend/studio_test.go`,
+     `backend/main.go`, `backend/integration_test.go`, `backend/README.md` and
+     `docs/TASK_CHECKPOINT.md`.
+   - Isolated release at the user's request. The earlier pending task remains separate.
+
 ### Batch 63 — Studio business inputs (23 December 2026 IST)
 
 1. Save an editable shareholder lot choice independently of demand. Keep the

@@ -177,7 +177,8 @@ const ipoJSON = `to_jsonb(i) || jsonb_build_object('price_low',i.price_low::text
 const ipoLifecycleJoin = ` CROSS JOIN LATERAL (SELECT COALESCE(i.listing_on,CASE
  WHEN i.timeline#>>'{ipo listing,precision}'='date'
  AND pg_input_is_valid(i.timeline#>>'{ipo listing,value}','date')
- THEN (i.timeline#>>'{ipo listing,value}')::date END,
+ THEN (i.timeline#>>'{ipo listing,value}')::date END) AS listing_day) ipo_dates
+ CROSS JOIN LATERAL (SELECT COALESCE(ipo_dates.listing_day,
  CASE WHEN i.catalogue_source='filing' THEN (i.timeline#>>'{closing,value}')::date
  ELSE i.closes_on+7 END) AS selectable_until) lifecycle `
 

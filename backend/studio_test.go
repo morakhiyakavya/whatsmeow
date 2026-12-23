@@ -121,6 +121,44 @@ func checkStudioEdits(t *testing.T, client testClient, base, ipo, customer strin
 		body["shareholder_forecast"] != nil || body["shareholder_lots"] != float64(5) || body["version"] != float64(7) {
 		t.Fatal(body)
 	}
+	checkStudioListingWindow(t, client, base, ipo, exec)
+}
+
+func checkStudioListingWindow(t *testing.T, client testClient, base, traded string, exec func(string, ...any)) {
+	t.Helper()
+	exec(`WITH d AS (SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date AS today)
+	INSERT INTO ipo_pos.ipos(code,name,listing_on,source_status,timeline)
+	SELECT code, code, today+days, status,
+	    CASE WHEN code='WINDOW-TIMELINE' THEN jsonb_build_object('ipo listing',
+	        jsonb_build_object('precision','date','value',today-1)) ELSE '{}'::jsonb END
+	FROM d, (VALUES ('WINDOW-TBA',NULL,NULL), ('WINDOW-FUTURE',1,NULL),
+	    ('WINDOW-TODAY',0,NULL), ('WINDOW-YESTERDAY',-1,NULL), ('WINDOW-OLD',-2,NULL),
+	    ('WINDOW-TIMELINE',NULL,NULL), ('WINDOW-POSTPONED',1,'postponed'),
+	    ('WINDOW-WITHDRAWN',1,'withdrawn')) AS issues(code,days,status)`)
+	exec(`UPDATE ipo_pos.ipos SET listing_on=(now() AT TIME ZONE 'Asia/Kolkata')::date-2 WHERE id=$1`, traded)
+	code, body, _ := client.request("GET", base+"/studio", nil, "")
+	expectStatus(t, 200, code, body)
+	seen := map[string]any{}
+	for _, row := range body["desk"].(map[string]any)["ipos"].([]any) {
+		issue := row.(map[string]any)
+		seen[issue["code"].(string)] = issue["on_dashboard"]
+		if issue["id"] == traded {
+			seen["traded"] = issue["on_dashboard"]
+		}
+	}
+	for _, key := range []string{"WINDOW-TBA", "WINDOW-FUTURE", "WINDOW-TODAY", "WINDOW-YESTERDAY", "WINDOW-TIMELINE"} {
+		if seen[key] != true {
+			t.Errorf("%s missing from Home: %v", key, seen)
+		}
+	}
+	for _, key := range []string{"WINDOW-OLD", "WINDOW-POSTPONED", "WINDOW-WITHDRAWN"} {
+		if _, found := seen[key]; found {
+			t.Errorf("unexpected untraded IPO %s", key)
+		}
+	}
+	if seen["traded"] != false {
+		t.Errorf("older traded IPO should remain available only outside Home: %v", seen)
+	}
 }
 
 func TestStudioShareholderLots(t *testing.T) {

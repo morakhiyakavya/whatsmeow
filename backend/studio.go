@@ -93,13 +93,15 @@ func studioTotals(r *http.Request, tx *sql.Tx, s studioSnapshot) (studioOverview
     ), issues AS (
       SELECT i.id,i.code,i.name,i.board,i.opens_on,i.closes_on,i.listing_on,i.lot_size,
         i.price_high::text AS price_high,a.gmp::text AS gmp, coalesce(t.trades,0) AS trades,
-        CASE WHEN i.archived_at IS NOT NULL OR i.source_status IN ('withdrawn','postponed') THEN true ELSE false END AS archived
+        hidden.archived, visibility.on_dashboard
       FROM ipo_pos.ipos i `+ipoLifecycleJoin+`
+      CROSS JOIN LATERAL (SELECT i.archived_at IS NOT NULL OR coalesce(i.source_status,'') IN ('withdrawn','postponed') AS archived) hidden
+      CROSS JOIN LATERAL (SELECT NOT hidden.archived AND (lifecycle.selectable_until IS NULL
+          OR coalesce(ipo_dates.listing_day + 1,lifecycle.selectable_until) >= $2::date) AS on_dashboard) visibility
       LEFT JOIN trades t ON t.ipo_id=i.id
       LEFT JOIN LATERAL (SELECT gmp FROM ipo_pos.ipo_dashboard_assumption_versions
            WHERE business_id=$1 AND ipo_id=i.id ORDER BY version DESC LIMIT 1) a ON true
-      WHERE t.ipo_id IS NOT NULL OR (i.archived_at IS NULL AND coalesce(i.source_status,'') NOT IN ('withdrawn','postponed')
-          AND (lifecycle.selectable_until IS NULL OR lifecycle.selectable_until>=$2::date))
+      WHERE t.ipo_id IS NOT NULL OR visibility.on_dashboard
     ) SELECT jsonb_build_object('buy',coalesce(sum(bought),0)::text,'sell',coalesce(sum(sold),0)::text,
        'buys',coalesce(sum(buys),0),'sells',coalesce(sum(sells),0),
        'favourites',coalesce((SELECT jsonb_agg(to_jsonb(f)) FROM favourites f),'[]'::jsonb),

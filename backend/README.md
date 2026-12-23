@@ -400,7 +400,7 @@ IDs from `/api/me`. Supplying another business ID never confers access.
 | GET, PUT | `/ipos/{ipoID}/analytics-assumptions` | Business GMP, expected application counts and Subject 2 factor; admin writes, member reads |
 | GET | `/ipos/{ipoID}/analytics-assumptions/history` | Immutable business/IPO revisions, paginated with before_version |
 | GET | `/dashboard/ipos/{ipoID}` | Revision-checked live book totals; optional include=categories; configured application forecasts, direct shares and premium-only CE/PE costs |
-| GET | `/studio` | IST turnover and counts, recent customers and selectable or traded IPOs. Send the previous stamp as `since` to skip unchanged rows. |
+| GET | `/studio` | IST turnover and counts, recent customers and dashboard or traded IPOs. Send the previous stamp as `since` to skip unchanged rows. |
 | GET | `/studio/history` | Confirmed trades with customer names for one required `stamp`. Supports `limit`, `cursor`, `side=buy\|sell`, `today=1`, `ipo`, `form`, `subject` and literal `search`. |
 | GET | `/dashboard/ipos` | Retained business books, including archived/all-cancelled books; limit 1–100, next_after_id/after_id |
 | GET | `/form-types` | Supported form catalogue |
@@ -557,6 +557,14 @@ normally. A successful write must not be replayed. The report's optional
 `source_details` uses the matching catalogue snapshot, independent of forecast
 inputs. A missing observation is unknown. A successful `/health` includes
 `X-Venweb-Studio-Inputs: 1` when this API supports separate lot choices.
+
+The `on_dashboard` flag on each Studio IPO includes active announcements through
+the end of the calendar day after listing in India. An exact listing date in the
+timeline can supply a missing listing date. Without either date the catalogue's
+existing selection window applies. Archived, postponed and withdrawn IPOs stay
+off Home. Traded IPOs remain in the response for search and history regardless
+of this flag. Turnover includes all confirmed trades for the day. A successful
+`/health` advertises this behaviour with `X-Venweb-Studio-Window: 1`.
 
 The Studio stamp covers the business revision, directory revision and IST date.
 Read history in descending order of occurrence time and ID. Only the first page

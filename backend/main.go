@@ -319,6 +319,7 @@ func (a *api) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("X-Venweb-Studio-Inputs", "1")
+	w.Header().Set("X-Venweb-Studio-Window", "1")
 	status := map[string]any{"status": "ok"}
 	if a.combinedEdition {
 		status["play"] = true

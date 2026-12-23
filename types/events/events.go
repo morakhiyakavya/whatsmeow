@@ -87,6 +87,13 @@ type PairPasskeyConfirmation struct {
 	SkipHandoffUX bool
 }
 
+// PairCodeRefresh is emitted when the primary device asks the companion to refresh the pairing code.
+// The client should call Client.PairPhone again (with showPushNotification=false) to get a new code,
+// or let the user request a new code manually if ForceManualRefresh is true.
+type PairCodeRefresh struct {
+	ForceManualRefresh bool
+}
+
 // QRScannedWithoutMultidevice is emitted when the pairing QR code is scanned, but the phone didn't have multidevice enabled.
 // The same QR code can still be scanned after this event, which means the user can just be told to enable multidevice and re-scan the code.
 type QRScannedWithoutMultidevice struct{}
@@ -332,6 +339,7 @@ type Message struct {
 	IsLottieSticker       bool // True if the message was unwrapped from a LottieStickerMessage
 	IsAudioSticker        bool // True if the message was unwrapped from an AudioStickerMessage
 	IsGroupMentioned      bool // True if the message was unwrapped from a GroupMentionedMessage
+	IsBotForwarded        bool // True if the message was unwrapped from a BotForwardedMessage
 	IsBotInvoke           bool // True if the message was unwrapped from a BotInvokeMessage
 	IsEdit                bool // True if the message was unwrapped from an EditedMessage
 	IsSpoiler             bool // True if the message was unwrapped from a SpoilerMessage
@@ -417,6 +425,10 @@ func (evt *Message) UnwrapRaw() *Message {
 	if evt.Message.GetSpoilerMessage().GetMessage() != nil {
 		evt.Message = evt.Message.GetSpoilerMessage().GetMessage()
 		evt.IsSpoiler = true
+	}
+	if evt.Message.GetBotForwardedMessage().GetMessage() != nil {
+		evt.Message = evt.Message.GetBotForwardedMessage().GetMessage()
+		evt.IsBotForwarded = true
 	}
 	if evt.Message.GetGroupMentionedMessage().GetMessage() != nil {
 		evt.Message = evt.Message.GetGroupMentionedMessage().GetMessage()
@@ -696,4 +708,20 @@ type NotifyAccountReachoutTimelock struct {
 	EnforcementType     string              `json:"enforcement_type,omitempty"`
 	IsActive            bool                `json:"is_active,omitzero"`
 	TimeEnforcementEnds jsontime.UnixString `json:"time_enforcement_ends,omitzero"`
+}
+
+type ScheduledMessagePost struct {
+	Mex         MexNotificationData `json:"-"`
+	ChatJID     types.JID           `json:"chat_jid"`
+	RevealKeyID string              `json:"rkid"`
+	Status      string              `json:"status"`
+}
+
+type ScheduledMessageReveal struct {
+	Mex                MexNotificationData `json:"-"`
+	ChatJID            types.JID           `json:"chat_jid"`
+	SenderJID          types.JID           `json:"sender_user_jid"`
+	RevealKeyID        string              `json:"rkid"`
+	RevealKey          []byte              `json:"rk"`
+	ScheduledTimestamp jsontime.Unix       `json:"st"`
 }

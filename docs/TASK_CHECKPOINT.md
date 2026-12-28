@@ -13,6 +13,14 @@ Commit threshold: **3 completed tasks**. Follow the policy in `../AGENTS.md`.
    - Limits: final hosted verification is pending. No customer transaction or message was used for verification. This isolated release excludes the original checkout's unrelated pending work. Pending in this checkout: 1/3.
 
 ## Checkpoints
+### Batch 67 — Studio contact ordering (29 December 2026 IST)
+
+1. Provide confirmed trade counts by phone number within the selected business on the first directory page. Studio uses them to order matching names. Clients can refresh counts independently of names after a trade changes.
+2. Release the optional sync response to Direct and Play. Both health routes advertise contact usage support. This uses the existing business revision and requires no migration.
+   - Disposable PostgreSQL 17 schema assertions and the directory, revision and Play tests passed against the production base. They cover multiple staff and customers, business isolation, cancellations, pagination, unchanged data and both health routes.
+   - Paths include `backend/contact_sync.go`, `backend/contact_sync_test.go`, `backend/main.go`, `backend/play_edition_test.go`, `backend/README.md`, `docs/FCM_ANDROID_HANDOVER.md` and `docs/TASK_CHECKPOINT.md`.
+   - Isolated release at the user's request. The pending enrichment work remains separate.
+
 ### Batch 66 — Studio contact search (29 December 2026 IST)
 
 1. Include additional business contact names when Studio requests aliases during directory sync. The preferred display name, attribution and one-row-per-number pagination remain unchanged.

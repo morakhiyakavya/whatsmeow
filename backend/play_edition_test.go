@@ -95,6 +95,9 @@ func TestPlayEditionIntegration(t *testing.T) {
 		if headers.Get("X-Venweb-Studio-Contact-Aliases") != "1" {
 			t.Errorf("Studio contact alias support missing on %s", client.URL)
 		}
+		if headers.Get("X-Venweb-Studio-Contact-Usage") != "1" {
+			t.Errorf("Studio contact usage support missing on %s", client.URL)
+		}
 	}
 	for _, path := range []string{"/api/auth/password", "/play/api/auth/whatsapp/start", "/play/api/login", "/play/internal/jobs/ipo-refresh"} {
 		recorder := httptest.NewRecorder()

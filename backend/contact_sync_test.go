@@ -58,10 +58,11 @@ func TestContactDirectorySyncIntegration(t *testing.T) {
 	expectStatus(t, 200, code, data)
 	client.Token = field(t, data, "access_token")
 	testContactDirectorySync(t, db, client, "/api/businesses/"+business, otherBusiness)
-	testDirectoryAliases(t, db, client, business, otherBusiness)
+	colleague := testDirectoryAliases(t, db, client, business, otherBusiness)
+	testDirectoryUsage(t, db, client, business, otherBusiness, user, colleague)
 }
 
-func testDirectoryAliases(t *testing.T, db *sql.DB, client testClient, business, other string) {
+func testDirectoryAliases(t *testing.T, db *sql.DB, client testClient, business, other string) string {
 	t.Helper()
 	const phone = "+919000009222"
 	var colleague string
@@ -114,6 +115,62 @@ func testDirectoryAliases(t *testing.T, db *sql.DB, client testClient, business,
 	if len(contact(get(since))["aliases"].([]any)) != 0 {
 		t.Fatal("withdrawn name remained searchable")
 	}
+	return colleague
+}
+
+func testDirectoryUsage(t *testing.T, db *sql.DB, client testClient, business, other, user, colleague string) {
+	t.Helper()
+	const phone = "+919000009225"
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO ipo_pos.ipos(code,name) VALUES('SYNC-USAGE','Contact sorting')`)
+	// Different staff and customer records can use the same number.
+	for _, row := range []struct{ business, user, key string }{
+		{business, user, "owner"}, {business, colleague, "staff"}, {other, colleague, "unrelated"},
+	} {
+		exec(`WITH customer AS (
+			INSERT INTO ipo_pos.customers(business_id,name,phone_number) VALUES($1,$2,$3) RETURNING id,business_id
+		) INSERT INTO ipo_pos.transactions(business_id,idempotency_key,origin,created_by_user_id,ipo_id,customer_id,
+			occurred_at,form_type_code,category,quantity,rate,changed_by_user_id,change_reason)
+			SELECT c.business_id,$2,'manual',$4,i.id,c.id,now(),'SHARES','subject_1',5,10,$4,'Usage test'
+			FROM customer c JOIN ipo_pos.ipos i ON i.code='SYNC-USAGE'`, row.business, row.key, phone, row.user)
+	}
+	path := "/api/businesses/" + business + "/contacts/sync?limit=1"
+	get := func(params string) map[string]any {
+		t.Helper()
+		code, data, _ := client.request("GET", path+params, nil, "")
+		expectStatus(t, 200, code, data)
+		return data
+	}
+	if get("")["usage"] != nil {
+		t.Fatal("usage was not requested")
+	}
+	const opt = "&include_usage=1"
+	first := get(opt)
+	usage := first["usage"].(map[string]any)
+	counts := usage["counts"].(map[string]any)
+	if len(counts) != 1 || counts[phone] != float64(2) {
+		t.Fatal("wrong confirmed trade counts for this business", counts)
+	}
+	rev := field(t, first, "revision")
+	next := opt + "&revision=" + rev + "&after_kind=" + field(t, first, "next_kind") + "&after_id=" + url.QueryEscape(field(t, first, "next_id"))
+	if get(next)["usage"] != nil {
+		t.Fatal("repeated usage on a continuation page")
+	}
+	since := opt + "&since_revision=" + rev + "&since_usage_revision=" + field(t, usage, "revision")
+	if get(since)["usage"] != nil {
+		t.Fatal("resent unchanged usage")
+	}
+	exec(`UPDATE ipo_pos.transactions SET status='cancelled',version=version+1,change_reason='Usage test'
+		WHERE business_id=$1 AND idempotency_key='staff'`, business)
+	changed := get(since)
+	if changed["unchanged"] != true || changed["usage"].(map[string]any)["counts"].(map[string]any)[phone] != float64(1) {
+		t.Fatal("a cancellation must refresh usage independently of names", changed)
+	}
 }
 
 func TestDirectoryRevisionValidation(t *testing.T) {
@@ -138,7 +195,7 @@ func testContactDirectorySync(t *testing.T, db *sql.DB, client testClient, base,
 	expectStatus(t, 401, code, data)
 	code, data, _ = client.request("GET", "/api/businesses/"+otherBusiness+"/contacts/sync", nil, "")
 	expectStatus(t, 403, code, data)
-	for _, query := range []string{"?revision=01", "?since_revision=-1", "?after_kind=customer&after_id=bad", "?after_kind=contact&after_id=%2B919000001010", "?cursor=bad"} {
+	for _, query := range []string{"?revision=01", "?since_revision=-1", "?since_usage_revision=-1", "?after_kind=customer&after_id=bad", "?after_kind=contact&after_id=%2B919000001010", "?cursor=bad"} {
 		code, data, _ = client.request("GET", base+"/contacts/sync"+query, nil, "")
 		expectStatus(t, 400, code, data)
 	}

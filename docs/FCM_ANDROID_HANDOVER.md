@@ -50,6 +50,15 @@ advances the normal directory revision. Replace the previous aliases with the ne
 The backend keeps at most limit+1 candidates from each indexed source before merging
 the page. Each response's records and revision share one PostgreSQL statement snapshot.
 
+Studio can request `include_usage=1` on the first page of a directory sync.
+The optional `usage` object contains a business data `revision` and a `counts`
+map keyed by international phone number. It counts confirmed trades across all
+staff and active customer records in this business. Missing numbers have zero
+trades. Send `since_usage_revision` alongside `since_revision` to skip the
+aggregation and response map when both revisions match. A trade change can
+return new counts with `unchanged:true` for names. Replace the entire counts
+map, including when empty. Publish it only after the directory sync completes.
+
 For another page, send `revision` plus the exact returned `after_kind`/`after_id`
 (URL-encode phone numbers). A changed revision returns 409 `directory_changed`:
 restart from the first page and keep the previously committed local snapshot.

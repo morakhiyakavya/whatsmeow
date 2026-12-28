@@ -45,10 +45,12 @@ Android's local directory uses `GET /api/businesses/{businessID}/contacts/sync`.
 This authenticated, business-scoped feed returns customers, the requesting user's
 shared display names and saved registration observations in pages of up to 100
 records. Studio adds `include_aliases=1` to search every currently shared spelling
-in the selected business while retaining one preferred name per number. Both health
-routes advertise support with `X-Venweb-Studio-Contact-Aliases: 1`.
+in the selected business while retaining one preferred name per number. On the
+first page, `include_usage=1` returns confirmed trade counts by phone number
+using the business data revision from migration 017. Both health routes advertise
+`X-Venweb-Studio-Contact-Aliases: 1` and `X-Venweb-Studio-Contact-Usage: 1`.
 See the [local synchronisation contract](../docs/FCM_ANDROID_HANDOVER.md#local-directory-synchronisation)
-for revisions/cursors and atomic client publication. No migration beyond 016 is added.
+for revisions, cursors and atomic client publication.
 
 For the complete staff and mobile workflow, read the
 [POS transactions and shared contacts guide](../docs/POS_AND_CONTACTS_GUIDE.md). It covers

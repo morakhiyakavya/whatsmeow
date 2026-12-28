@@ -18,6 +18,7 @@ func (a *api) syncContactDirectory(w http.ResponseWriter, r *http.Request, user 
 		return
 	}
 	q := r.URL.Query()
+	aliases := q.Get("include_aliases") == "1"
 	kind, id := q.Get("after_kind"), q.Get("after_id")
 	expected, since := q.Get("revision"), q.Get("since_revision")
 	validCursor := kind == "" && id == "" || kind == "customer" && validUUID(id) ||
@@ -45,12 +46,21 @@ func (a *api) syncContactDirectory(w http.ResponseWriter, r *http.Request, user 
 		SELECT e.* FROM entries e CROSS JOIN version v WHERE (kind,id)>($4,$5)
 		AND ($7='' OR v.revision<>$7) AND ($8='' OR v.revision=$8)
 		ORDER BY kind,id LIMIT ($6+1)
-	), visible AS (SELECT * FROM matches ORDER BY kind,id LIMIT $6)
-	SELECT jsonb_build_object('revision',v.revision,'unchanged',v.revision=$7,
-		'items',COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY kind,id) FROM visible e),'[]'::jsonb),
+	), visible AS (SELECT * FROM matches ORDER BY kind,id LIMIT $6),
+	page AS (
+		SELECT e.kind,e.id,CASE WHEN $10::boolean AND e.kind='contact' THEN
+			e.data || jsonb_build_object('aliases',ARRAY(
+				SELECT DISTINCT n.name FROM ipo_pos.contact_names n
+				WHERE n.business_id=$1 AND n.phone_number=e.id AND n.name<>e.data->>'name'
+				ORDER BY n.name
+			)) ELSE e.data END AS data
+		FROM visible e
+	)
+	SELECT jsonb_build_object('revision',v.revision,'unchanged',v.revision=$7,'aliases_included',$10::boolean,
+		'items',COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY kind,id) FROM page e),'[]'::jsonb),
 		'next_kind',CASE WHEN (SELECT count(*) FROM matches)>$6 THEN (SELECT kind FROM visible ORDER BY kind DESC,id DESC LIMIT 1) END,
 		'next_id',CASE WHEN (SELECT count(*) FROM matches)>$6 THEN (SELECT id FROM visible ORDER BY kind DESC,id DESC LIMIT 1) END)
-	FROM version v`, user.BusinessID, nil, user.UserID, kind, id, p.Limit, since, expected, a.playEdition).Scan(&data)
+	FROM version v`, user.BusinessID, nil, user.UserID, kind, id, p.Limit, since, expected, a.playEdition, aliases).Scan(&data)
 	if err != nil {
 		dbFailure(w, err)
 		return

@@ -39,6 +39,14 @@ authentication and active business membership. Responses include:
 Kinds are `contact`, `customer` and `registration`. Customer payloads match the
 existing customer list; contact payloads reuse the existing user-specific display
 name/provenance query. Registration rows contain only number, boolean and check time.
+
+Send `include_aliases=1` on every page to include `data.aliases` on contact rows.
+The array contains distinct additional names shared for that number in this business.
+The preferred name retains its existing provenance. An empty array means there are
+no other names. The top-level `aliases_included` flag also appears on unchanged
+responses. When upgrading a snapshot without aliases, request one full snapshot
+without `since_revision` once the server advertises support. A rename or withdrawal
+advances the normal directory revision. Replace the previous aliases with the new set.
 The backend keeps at most limit+1 candidates from each indexed source before merging
 the page. Each response's records and revision share one PostgreSQL statement snapshot.
 

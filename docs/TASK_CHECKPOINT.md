@@ -13,6 +13,14 @@ Commit threshold: **3 completed tasks**. Follow the policy in `../AGENTS.md`.
    - Limits: final hosted verification is pending. No customer transaction or message was used for verification. This isolated release excludes the original checkout's unrelated pending work. Pending in this checkout: 1/3.
 
 ## Checkpoints
+### Batch 66 — Studio contact search (29 December 2026 IST)
+
+1. Include additional business contact names when Studio requests aliases during directory sync. The preferred display name, attribution and one-row-per-number pagination remain unchanged.
+2. Prepare the requested release for both editions. Direct and Play advertise the capability on their health routes. No database migration or changes to customer records are required.
+   - Verified with the disposable PostgreSQL 17 schema and the directory, revision and Play integration tests. They cover cross-business isolation, withdrawal, unchanged revisions and both health routes.
+   - Paths include `backend/contact_sync.go`, `backend/contact_sync_test.go`, `backend/main.go`, `backend/play_edition_test.go`, `backend/README.md`, `docs/FCM_ANDROID_HANDOVER.md` and `docs/TASK_CHECKPOINT.md`.
+   - Isolated production release requested by the user. The pending enrichment work remains separate.
+
 ### Batch 65 — Studio IPO identities (23 December 2026 IST)
 
 1. Persist Hybrid IPO identities for Studio Play and Direct. Migration 031 assigns one stable drawing and accent per IPO, backfills the existing catalogue and avoids active duplicates where possible. The dashboard includes the slot with the original stamp format.

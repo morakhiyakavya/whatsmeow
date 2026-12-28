@@ -58,6 +58,62 @@ func TestContactDirectorySyncIntegration(t *testing.T) {
 	expectStatus(t, 200, code, data)
 	client.Token = field(t, data, "access_token")
 	testContactDirectorySync(t, db, client, "/api/businesses/"+business, otherBusiness)
+	testDirectoryAliases(t, db, client, business, otherBusiness)
+}
+
+func testDirectoryAliases(t *testing.T, db *sql.DB, client testClient, business, other string) {
+	t.Helper()
+	const phone = "+919000009222"
+	var colleague string
+	if err := db.QueryRow(`INSERT INTO ipo_pos.users(name,phone_number) VALUES('Mira','+919000009223') RETURNING id`).Scan(&colleague); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipo_pos.business_memberships(business_id,user_id,role)
+		VALUES($1,$3,'cashier'),($2,$3,'admin')`, business, other, colleague); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipo_pos.contact_names(business_id,phone_number,supplied_by_user_id,name)
+		VALUES($1,$4,$3,'Aarav Dev’s friend'),($2,$4,$3,'Other business only')`, business, other, colleague, phone); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/businesses/" + business + "/contacts/sync?limit=1"
+	get := func(query string) map[string]any {
+		t.Helper()
+		code, data, _ := client.request("GET", path+query, nil, "")
+		expectStatus(t, 200, code, data)
+		return data
+	}
+	contact := func(data map[string]any) map[string]any {
+		t.Helper()
+		items := data["items"].([]any)
+		if len(items) != 1 || data["next_kind"] != "contact" || data["next_id"] != phone {
+			t.Fatal("aliases changed directory pagination")
+		}
+		row := items[0].(map[string]any)["data"].(map[string]any)
+		if row["name"] != "Shared sync name" || row["is_own"] != true {
+			t.Fatal("alias replaced the requester's display name")
+		}
+		return row
+	}
+	if _, ok := contact(get(""))["aliases"]; ok {
+		t.Fatal("client did not request aliases")
+	}
+	const optIn = "&include_aliases=1"
+	page := get(optIn)
+	names := contact(page)["aliases"].([]any)
+	if page["aliases_included"] != true || len(names) != 1 || names[0] != "Aarav Dev’s friend" {
+		t.Fatal("expected only the other label shared with this business")
+	}
+	since := optIn + "&since_revision=" + field(t, page, "revision")
+	if unchanged := get(since); unchanged["unchanged"] != true || unchanged["aliases_included"] != true {
+		t.Fatal("missing alias capability on unchanged response")
+	}
+	if _, err := db.Exec(`DELETE FROM ipo_pos.contact_names WHERE business_id=$1 AND supplied_by_user_id=$2 AND phone_number=$3`, business, colleague, phone); err != nil {
+		t.Fatal(err)
+	}
+	if len(contact(get(since))["aliases"].([]any)) != 0 {
+		t.Fatal("withdrawn name remained searchable")
+	}
 }
 
 func TestDirectoryRevisionValidation(t *testing.T) {

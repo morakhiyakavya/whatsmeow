@@ -44,7 +44,10 @@ WhatsApp name/About events also invalidate the existing profile cache. See the
 Android's local directory uses `GET /api/businesses/{businessID}/contacts/sync`.
 This authenticated, business-scoped feed returns customers, the requesting user's
 shared display names and saved registration observations in pages of up to 100
-records. See the [local synchronisation contract](../docs/FCM_ANDROID_HANDOVER.md#local-directory-synchronisation)
+records. Studio adds `include_aliases=1` to search every currently shared spelling
+in the selected business while retaining one preferred name per number. Both health
+routes advertise support with `X-Venweb-Studio-Contact-Aliases: 1`.
+See the [local synchronisation contract](../docs/FCM_ANDROID_HANDOVER.md#local-directory-synchronisation)
 for revisions/cursors and atomic client publication. No migration beyond 016 is added.
 
 For the complete staff and mobile workflow, read the

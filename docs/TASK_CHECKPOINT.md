@@ -13,6 +13,12 @@ Commit threshold: **3 completed tasks**. Follow the policy in `../AGENTS.md`.
    - Limits: final hosted verification is pending. No customer transaction or message was used for verification. This isolated release excludes the original checkout's unrelated pending work. Pending in this checkout: 1/3.
 
 ## Checkpoints
+### Batch 68 — Studio 1.0.0 private release (29 December 2026 IST)
+
+1. Document which signed APK to distribute, how the administrator-assisted Play reset works, and how to check the production services. Existing staff membership is required. Direct keeps WhatsApp recovery.
+   - Checked the operator command and session revocation in `backend/play_password.go`, the Play login handler and both Studio sign-in flows. Verified that the public routes, Night and the Mumbai backup serve the release's contact capabilities. Day remains owner-suspended.
+   - This release uses the backend shipped in `a381a04`. Only `backend/README.md` and `docs/TASK_CHECKPOINT.md` change in this commit. No runtime, user, database or credential changes. The unrelated pending task is preserved.
+
 ### Batch 67 — Studio contact ordering (29 December 2026 IST)
 
 1. Provide confirmed trade counts by phone number within the selected business on the first directory page. Studio uses them to order matching names. Clients can refresh counts independently of names after a trade changes.

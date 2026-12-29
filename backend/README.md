@@ -292,14 +292,20 @@ code yourself; the old SQLite login and existing viewer configuration are preser
 
 ## Venweb Play API
 
-Run a separate API process with `VENWEB_EDITION=play`, its own HTTPS origin and
-the core `DATABASE_URL`. Apply migrations through `030_shareholder_lots.sql` before upgrading
-the private API and starting the Play API. Use the shared business database for
-existing staff, customers and trades. Leave WhatsApp worker, development signup,
-private APK updates, IPO import jobs and FCM sender settings on the private
-deployment. The Play process accepts registration of FCM devices if the app
-uses the same Firebase project. The existing worker can deliver shared business and
-directory invalidations to those devices.
+### Studio 1.0.0 private distribution
+
+Give staff who use a phone number and password the signed **Venweb Play**
+APK (`com.venweb.studio.mobile.play`). **Venweb Direct**
+(`com.venweb.studio.mobile.direct`) uses WhatsApp verification, recovery
+or a device token. Both editions read the same business data. Each has
+its own sessions. Keep the APKs private and use the same signer for future
+updates to each package. The legacy pilot updater targets a different app.
+
+Provision the staff account and active business membership first. In Play,
+**Forgot password?** directs the user to their administrator. Verify the
+requester's identity and deliver the replacement password privately. The
+operator command below requires an existing account and does not grant access
+to a business.
 
 Create or reset an individual Play password for an existing staff user. Run the
 backend binary with a trusted database owner connection and
@@ -314,12 +320,18 @@ revision. The Play API excludes linked-device, profile, private APK update and
 confirmation routes and rejects transaction requests that specify a WhatsApp
 sender. When retrieving a save after a later edit, the draft is null.
 
-On the existing Azure VM, the Play service uses the same release binary and its
-own loopback listener on port 8181. Its Caddy site serves the separate Play HTTPS
-origin. Use the core API runtime connection in the restricted Play environment
-file. Deploy the session-isolation revision to all private API origins before
-provisioning Play logins. The private release helper restarts the Play service
-when it replaces or rolls back the shared binary.
+The [production routers](../deploy/edge-router/README.md) expose separate
+HTTPS origins. In combined mode the upstream paths are `/api` for Direct
+and `/play/api` for Play. Keep password login disabled on the Direct handler.
+For a standalone Play process use `VENWEB_EDITION=play` and the core
+`DATABASE_URL`. Studio needs migrations through `031_studio_identities.sql`.
+Keep linked-device processing, private updates and scheduled imports off
+standalone Play instances. A shared worker can deliver directory invalidations.
+
+Verify both public health routes and both backup health routes before
+distribution. Check for HTTP 200, status `ok` and the Studio identity,
+contact alias and contact usage headers set to `1`. Health checks do not
+exercise an individual account.
 
 ## Authentication and permissions
 
@@ -378,7 +390,7 @@ the grants table. Apply the migration and view grant before deploying the API.
 There is no separate signup endpoint or client-supplied actor identity. Login attempts are
 limited to 10 per minute per source IP, with bounded process memory. The server
 does not trust forwarded-IP headers. Multi-instance deployment will need shared
-rate limits. Password reset, membership management/disable endpoints, MFA and
+rate limits. Self-service password reset, membership management/disable endpoints, MFA and
 production onboarding are subsequent work.
 
 ## API contract
